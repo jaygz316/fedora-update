@@ -1,10 +1,10 @@
 # AGENTS.md — Fedora Multi-Node Update & Maintenance Suite (`fedora-update`)
 
-> **Repository:** [fedora-update](file:///home/jay/projects/update)  
+> **Repository:** [fedora-update](file:///home/jay/projects/homelab-ops/update)  
 > **Target OS:** Fedora Linux (Workstation, Development, VM, Personal)  
 > **Sync Layer:** [Syncthing](https://syncthing.net/) (Syncs `~/.gemini` and `~/projects/`)  
-> **Primary Executables:** [`update`](file:///home/jay/projects/update/update), [`update-all`](file:///home/jay/projects/update/update-all)  
-> **Automated Verification:** [`./test`](file:///home/jay/projects/update/test)
+> **Primary Executables:** [`update`](file:///home/jay/projects/homelab-ops/update/update), [`update-all`](file:///home/jay/projects/homelab-ops/update/update-all)  
+> **Automated Verification:** [`./test`](file:///home/jay/projects/homelab-ops/update/test)
 
 ---
 
@@ -172,7 +172,7 @@ fedora-update/
 
 ### SOP 3: Provisioning a Fresh Node
 When provisioning a fresh Fedora machine before Syncthing is running:
-1. Clone the repository to `~/projects/update`.
+1. Clone `jaygz316/homelab-ops` to `~/projects/homelab-ops` and create the compat symlink `ln -s homelab-ops/update ~/projects/update`; this suite lives in `update/`.
 2. Run `bash install.sh`.
    * Symlinks `update` and `update-all` into `~/.local/bin/`.
    * Sets permissions on scripts, helpers, and recipes.

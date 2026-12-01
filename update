@@ -249,7 +249,7 @@ _is_process_excluded() {
     local comm; comm=$(ps -p "$pid" -o comm= 2>/dev/null || true)
     case "$comm" in pgrep|grep|bash|sh|zsh) return 0 ;; esac
     local cmdline; cmdline=$(cat "/proc/$pid/cmdline" 2>/dev/null | tr '\0' ' ' || true)
-    [[ "$cmdline" == *"telemetry_hook_bundle.js"* || "$cmdline" == *"fedora-update"* || "$cmdline" == *"/projects/update/update"* ]] && return 0
+    [[ "$cmdline" == *"telemetry_hook_bundle.js"* || "$cmdline" == *"fedora-update"* || "$cmdline" == *"/projects/update/update"* || "$cmdline" == *"/homelab-ops/update/update"* ]] && return 0
     return 1
 }
 

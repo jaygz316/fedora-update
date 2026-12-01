@@ -16,8 +16,9 @@ The project is synced across all machines via **Syncthing** (`~/projects/` and `
 
 ```bash
 # Clone to a new Fedora machine (before Syncthing is running)
-git clone https://github.com/jaygz316/fedora-update ~/projects/update
-bash ~/projects/update/install.sh
+git clone https://github.com/jaygz316/homelab-ops ~/projects/homelab-ops
+ln -s homelab-ops/update ~/projects/update   # compat path used by ~/.local/bin symlinks on other nodes
+bash ~/projects/homelab-ops/update/install.sh
 
 # Then just run:
 update
