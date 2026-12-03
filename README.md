@@ -52,7 +52,7 @@ update --trim                      # Include SSD TRIM step
 | Key       | What it does | Recipe Directory |
 | :-------- | :--- | :--- |
 | `core`    | Baseline tools on every node (Node.js, npm, pip, uv, Rust, Bun, Go, Docker, Android SDK, Studio, Antigravity, Agy, Herdr, Syncthing, RustDesk, OpenLogi) | `recipes.d/core/` |
-| `dnf`     | DNF system upgrade, autoremove, cache clean | `recipes.d/dnf/` |
+| `dnf`     | DNF system upgrade, autoremove, cache clean, InputActions KWin ABI rebuild & enablement | `recipes.d/dnf/` |
 | `flatpak` | Flatpak app + runtime updates, prune unused | `recipes.d/flatpak/` |
 | `firmware`| LVFS firmware checks; installs with `--firmware` / `-r` (fwupdmgr) | `recipes.d/firmware/` |
 | `ai`      | Claude Code, LM Studio, Ollama + installed models, NV Broadcast | `recipes.d/ai/` |

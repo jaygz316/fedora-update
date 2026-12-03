@@ -60,7 +60,7 @@ fedora-update/
 │   └── sync_agent_configs.py # Canonical ~/.agents skill, rule, subagent & MCP syncer
 ├── recipes.d/             # Isolated tool recipes by category
 │   ├── core/              # Baseline fleet tools (22 recipes)
-│   ├── dnf/               # DNF upgrades & cleanups (3 recipes)
+│   ├── dnf/               # DNF upgrades, cleanups & KWin ABI rebuilds (4 recipes)
 │   ├── flatpak/           # Flatpak applications & runtimes (2 recipes)
 │   ├── snap/              # Snap packages & runtimes (1 recipe)
 │   ├── firmware/          # Hardware firmware checks (1 recipe)
@@ -115,7 +115,7 @@ fedora-update/
 
 ### 3.2 Dynamic Installed-Only Updates
 *Updated if present on the host; cleanly skipped without warnings if not:*
-- **OS Packages (`recipes.d/dnf/`):** `01-upgrade.sh` (parallel DNF single pass), `02-autoremove.sh`, `03-clean.sh`.
+- **OS Packages (`recipes.d/dnf/`):** `01-upgrade.sh` (parallel DNF single pass), `02-autoremove.sh`, `03-clean.sh`, `04-inputactions.sh` (rebuilds InputActions `--ctl --kwin --overlay --latest` whenever KWin's `EffectPluginFactory` ABI changes or upstream commits exist, persists `kwin_gesturesEnabled=true` in `kwinrc`, and reloads `kwin_gestures` via KWin D-Bus).
 - **Flatpaks (`recipes.d/flatpak/`):** `01-prune-unused.sh` (pre-update cleanup), `02-update.sh` (with downgrade rollback masking).
 - **Snap Packages (`recipes.d/snap/`):** `01-snap-refresh.sh` (`snap refresh`).
 - **Firmware (`recipes.d/firmware/`):** `01-firmware.sh` — check-only by default (`fwupdmgr get-updates`); with `--firmware` or `--restart` runs `sudo fwupdmgr update -y --no-reboot-check`. Staged capsule/BIOS updates are detected via `firmware_reboot_pending` (fwupd `UpdateState` 1/4) so `--restart` reboots to apply them.

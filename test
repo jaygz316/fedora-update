@@ -53,6 +53,10 @@ echo -e "\033[1m[*] Testing Claude Desktop targeted force-update (--app claude-d
 "$SCRIPT_DIR/update" --app claude-desktop --dry-run > /dev/null
 echo -e "  \033[0;32m[OK] --app claude-desktop dry-run completed cleanly\033[0m"
 
+echo -e "\033[1m[*] Testing InputActions targeted force-update (--app inputactions --dry-run)...\033[0m"
+"$SCRIPT_DIR/update" --app inputactions --dry-run > /dev/null
+echo -e "  \033[0;32m[OK] --app inputactions dry-run completed cleanly\033[0m"
+
 echo -e "\033[1m[*] Testing interactive menu selection (echo 1 | UPDATE_NO_FZF=1 update --app --dry-run)...\033[0m"
 echo "1" | UPDATE_NO_FZF=1 "$SCRIPT_DIR/update" --app --dry-run > /dev/null
 echo -e "  \033[0;32m[OK] Interactive --app menu selection completed cleanly\033[0m"
