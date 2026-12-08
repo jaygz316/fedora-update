@@ -2,8 +2,12 @@
 step "Git Docs: Synchronizing documentation repos and agent frameworks"
 local all_repos=()
 [ -d "$HOME/.hermes/hermes-agent" ] && all_repos+=("$HOME/.hermes/hermes-agent")
-[ -d "$HOME/projects/claude-desktop-fedora" ] && all_repos+=("$HOME/projects/claude-desktop-fedora")
-all_repos+=( "$HOME/projects/audiobookshelf-api-docs" )
+
+if [ "${#all_repos[@]}" -eq 0 ]; then
+    log_ok "No Git documentation repos configured; skipping."
+    return 0
+fi
+
 local total="${#all_repos[@]}" idx=0
 local tmp_dir; tmp_dir="$(mktemp -d -t git-docs-sync-XXXXXX)"
 local pids=()

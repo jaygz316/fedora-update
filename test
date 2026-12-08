@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # test — Automated syntax & dry-run verification gate for fedora-update
-# Designed for fast AI & developer verification (Jay Mode Directive 3: Prove It Works)
 
 set -euo pipefail
 
@@ -11,7 +10,7 @@ echo -e "\033[1;36m============================================================\
 echo -e "\033[1;36m         fedora-update Automated Verification Gate          \033[0m"
 echo -e "\033[1;36m============================================================\033[0m\n"
 
-# 1. Shell syntax check on core scripts
+# 1. Shell syntax check on core scripts and lib/*.sh
 echo -e "\033[1m[*] Checking syntax of core entry points...\033[0m"
 bash -n update update-all install.sh
 for lib in "$SCRIPT_DIR"/lib/*.sh; do bash -n "$lib"; done
@@ -49,13 +48,22 @@ echo -e "\033[1m[*] Testing targeted app force-update (--app rustdesk --dry-run)
 "$SCRIPT_DIR/update" --app rustdesk --dry-run > /dev/null
 echo -e "  \033[0;32m[OK] --app rustdesk dry-run completed cleanly\033[0m"
 
-echo -e "\033[1m[*] Testing Claude Desktop targeted force-update (--app claude-desktop --dry-run)...\033[0m"
-"$SCRIPT_DIR/update" --app claude-desktop --dry-run > /dev/null
-echo -e "  \033[0;32m[OK] --app claude-desktop dry-run completed cleanly\033[0m"
+echo -e "\033[1m[*] Testing Antigravity Desktop targeted force-update (--app antigravity-desktop --dry-run)...\033[0m"
+"$SCRIPT_DIR/update" --app antigravity-desktop --dry-run > /dev/null
+echo -e "  \033[0;32m[OK] --app antigravity-desktop dry-run completed cleanly\033[0m"
 
 echo -e "\033[1m[*] Testing InputActions targeted force-update (--app inputactions --dry-run)...\033[0m"
 "$SCRIPT_DIR/update" --app inputactions --dry-run > /dev/null
 echo -e "  \033[0;32m[OK] --app inputactions dry-run completed cleanly\033[0m"
+
+echo -e "\033[1m[*] Verifying removed recipes stay rejected...\033[0m"
+if "$SCRIPT_DIR/update" --app antigravity-ide --dry-run > /dev/null 2>&1; then
+    echo "Expected --app antigravity-ide to fail after recipe removal"; exit 1
+fi
+if "$SCRIPT_DIR/update" --app claude-desktop --dry-run > /dev/null 2>&1; then
+    echo "Expected --app claude-desktop to fail after recipe removal"; exit 1
+fi
+echo -e "  \033[0;32m[OK] Removed recipes (antigravity-ide, claude-desktop) rejected cleanly\033[0m"
 
 echo -e "\033[1m[*] Testing interactive menu selection (echo 1 | UPDATE_NO_FZF=1 update --app --dry-run)...\033[0m"
 echo "1" | UPDATE_NO_FZF=1 "$SCRIPT_DIR/update" --app --dry-run > /dev/null
@@ -79,5 +87,5 @@ actual="$(cut -d/ -f1 <<< "$steps_out" | tr '\n' ' ')"
 echo -e "  \033[0;32m[OK] Steps numbered 1..$total in order\033[0m"
 
 echo -e "\n\033[1;32m============================================================\033[0m"
-echo -e "\033[1;32m   ✓ ALL VERIFICATION CHECKS PASSED DETERMINISTICALLY      \033[0m"
+echo -e "\033[1;32m   ALL VERIFICATION CHECKS PASSED DETERMINISTICALLY         \033[0m"
 echo -e "\033[1;32m============================================================\033[0m\n"
