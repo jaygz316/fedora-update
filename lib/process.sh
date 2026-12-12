@@ -106,12 +106,23 @@ get_openlogi_pids() {
     echo "${valid_pids[@]}"
 }
 
+get_bambu_studio_pids() {
+    local pids; pids="$(pgrep -x bambu-studio 2>/dev/null || true; pgrep -f '/Applications/BambuStudio' 2>/dev/null || true)"
+    local valid_pids=()
+    for pid in $pids; do
+        _is_process_excluded "$pid" && continue
+        valid_pids+=("$pid")
+    done
+    echo "${valid_pids[@]}"
+}
+
 is_android_studio_running()      { [ -n "$(get_android_studio_pids)" ]; }
 is_antigravity_desktop_running() { [ -n "$(get_antigravity_desktop_pids)" ]; }
 is_vscode_running()              { [ -n "$(get_vscode_pids)" ]; }
 is_rustdesk_session_running()    { [ -n "$(get_rustdesk_session_pids)" ]; }
 is_nvbroadcast_running()         { [ -n "$(get_nvbroadcast_pids)" ]; }
 is_openlogi_running()            { [ -n "$(get_openlogi_pids)" ]; }
+is_bambu_studio_running()        { [ -n "$(get_bambu_studio_pids)" ]; }
 is_cli_running()                 { [ -n "$(get_cli_pids "$1")" ]; }
 
 safe_stop_app() {
