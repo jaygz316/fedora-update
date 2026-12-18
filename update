@@ -2,7 +2,7 @@
 # update — Fedora Fleet Maintenance & Toolchain Sync Suite
 #
 # Keeps a fleet of Fedora machines fully updated with one command.
-# Synced across machines via Syncthing (~/.gemini, ~/projects/).
+# Self-updates from GitHub on start; syncs ~/projects/* via Git.
 #
 # Usage: update [OPTIONS]
 #   --force, -f      Close running apps to apply updates, then restart them
@@ -97,6 +97,7 @@ EOF
     exit 0
 }
 
+ORIG_ARGS=("$@")
 while [ $# -gt 0 ]; do
     case "$1" in
         --app|-a)
@@ -158,6 +159,8 @@ main() {
     trap _on_exit EXIT
     [ "${#APP_QUERIES[@]}" -gt 0 ] && resolve_app_queries
     [ "$APP_MENU" = "true" ] && select_apps_interactively
+
+    self_update_preflight "${ORIG_ARGS[@]}"
 
     init_logging
     local START_TIME; START_TIME=$(date +%s)

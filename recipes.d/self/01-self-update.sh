@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 step "Self-Update: Checking fedora-update suite"
+if [ "${FEDORA_UPDATE_PREFLIGHT_DONE:-0}" = "1" ] || [ "${FEDORA_UPDATE_REEXEC:-0}" = "1" ]; then
+    log_ok "fedora-update suite already synced in pre-flight."
+    return 0
+fi
 local repo_path="${SCRIPT_DIR:-$HOME/projects/update}"
 [ ! -d "$repo_path/.git" ] && repo_path="$HOME/projects/update"
 if [ ! -d "$repo_path" ]; then

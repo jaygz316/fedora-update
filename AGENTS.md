@@ -2,7 +2,7 @@
 
 - Repository: [fedora-update](file:///home/jay/projects/update)
 - Target OS: Fedora Linux (workstation, development, VM, personal)
-- Sync layer: Syncthing (`~/.gemini` and `~/projects/`)
+- Sync layer: GitHub-first self-update on start (`~/projects/*` synced via Git; Syncthing kept for `~/.gemini`, `~/.agents`, `~/.claude`, `~/Documents`, `~/keystores` — not `~/projects`)
 - Entry points: [`update`](file:///home/jay/projects/update/update), [`update-all`](file:///home/jay/projects/update/update-all)
 - Verification gate: [`./test`](file:///home/jay/projects/update/test) and [`.github/workflows/ci.yml`](file:///home/jay/projects/update/.github/workflows/ci.yml)
 
@@ -30,7 +30,7 @@ fedora-update/
 │   ├── android_canary.py  # Android Studio Canary metadata resolver
 │   ├── asar_icon.py       # Electron asar icon extractor
 │   └── sync_agent_configs.py # Canonical ~/.agents skill, rule, subagent & MCP syncer
-└── recipes.d/             # Isolated tool recipes by category (47 total)
+└── recipes.d/             # Isolated tool recipes by category (48 total)
     ├── core/              # Baseline fleet tools (22 recipes)
     ├── dnf/               # DNF upgrades, cleanups & KWin ABI rebuilds (4 recipes)
     ├── flatpak/           # Flatpak applications & runtimes (2 recipes)
@@ -38,7 +38,7 @@ fedora-update/
     ├── firmware/          # Hardware firmware checks (1 recipe)
     ├── ai/                # AI agents & LLM runtimes (4 recipes)
     ├── dev/               # Developer SDKs & extensions (5 recipes)
-    ├── git/               # Parallel git framework sync (1 recipe)
+    ├── git/               # Parallel git framework & ~/projects sync (2 recipes)
     ├── self/              # Self-update logic (1 recipe)
     └── cleanup/           # Docker, Podman, caches & journal vacuum (6 recipes)
 ```
@@ -87,7 +87,7 @@ fedora-update/
 - **Firmware (`recipes.d/firmware/`):** `01-firmware.sh` (check-only unless `--firmware` or `--restart`).
 - **AI Runtimes (`recipes.d/ai/`):** `01-claude-code.sh`, `02-lm-studio.sh`, `03-ollama-models.sh`, `04-nvbroadcast.sh`.
 - **Dev Toolchains (`recipes.d/dev/`):** `01-sdkman.sh`, `02-gcloud-sdk.sh`, `03-vscode-extensions.sh`, `04-agent-skills.sh`, `05-distrobox.sh`.
-- **Git Repositories (`recipes.d/git/`):** `01-git-docs.sh` (syncs `~/.hermes/hermes-agent`).
+- **Git Repositories (`recipes.d/git/`):** `01-git-docs.sh` (syncs `~/.hermes/hermes-agent`), `02-projects-sync.sh` (fetches & pulls clean git repos in `~/projects` with upstream tracking, up to 6 concurrent).
 - **Self-Update (`recipes.d/self/`):** `01-self-update.sh`.
 - **System Cleanup (`recipes.d/cleanup/`):** `01-docker-prune.sh`, `02-caches.sh`, `03-journal-vacuum.sh`, `04-ssd-trim.sh`, `05-podman-prune.sh`, `06-reboot-check.sh`.
 
@@ -103,4 +103,4 @@ fedora-update/
 
 - **Add or edit a recipe:** Create or edit `recipes.d/<category>/<nn>-<name>.sh`, call `step "<Category>: <Name>"`, then run `./test`.
 - **Provision a fresh node:** Clone `jaygz316/fedora-update` to `~/projects/update`, run `bash install.sh`, then run `update`.
-- **Run order:** `run_core_bootstrap` (core `01` to `05` sequential) then `run_parallel_modules` (`core | dnf | flatpak | snap | firmware | ai | dev | git | self` in parallel, with RPM operations serialized by `with_rpm_lock` / `rpm_lock_acquire`) then `cleanup`.
+- **Run order:** `self_update_preflight` (fetches/pulls `fedora-update` on clean tree and re-`exec`s once with `FEDORA_UPDATE_REEXEC=1` before logging/running) then `run_core_bootstrap` (core `01` to `05` sequential) then `run_parallel_modules` (`core | dnf | flatpak | snap | firmware | ai | dev | git | self` in parallel, with RPM operations serialized by `with_rpm_lock` / `rpm_lock_acquire`) then `cleanup`.

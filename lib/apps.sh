@@ -110,18 +110,26 @@ safe_git_repo_update() {
         export GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=15"
         local dirty; dirty="$(git status --porcelain 2>/dev/null || true)"
         if [ -n "$dirty" ]; then
-            echo -e "  ${YELLOW}[SKIP] Local changes in $repo_name; skipping pull to avoid Syncthing conflicts.${RESET}"
+            echo -e "  ${YELLOW}[SKIP] Local changes in $repo_name; skipping pull to preserve local edits.${RESET}"
+            return 0
+        fi
+        local upstream_c
+        upstream_c="$(git rev-parse '@{u}' 2>/dev/null || true)"
+        if [ -z "$upstream_c" ]; then
+            echo -e "  ${YELLOW}[SKIP] $repo_name has no upstream tracking branch; skipping.${RESET}"
+            return 0
+        fi
+        if [ "${DRY_RUN:-false}" = "true" ]; then
+            log_info "[DRY-RUN] Would fetch & pull upstream changes into $repo_name"
             return 0
         fi
         log_action "Fetching upstream for $repo_name..."
         timeout 45s git fetch --all --prune 2>/dev/null || { log_warn "Fetch timed out for $repo_name."; return 0; }
-        local local_c upstream_c
+        local local_c
         local_c="$(git rev-parse HEAD 2>/dev/null || true)"
         upstream_c="$(git rev-parse '@{u}' 2>/dev/null || true)"
         if [ -n "$local_c" ] && [ -n "$upstream_c" ] && [ "$local_c" = "$upstream_c" ]; then
             log_ok "$repo_name is already up to date."
-        elif [ "${DRY_RUN:-false}" = "true" ]; then
-            log_info "[DRY-RUN] Would pull upstream changes into $repo_name"
         else
             log_info "Pulling upstream changes into $repo_name..."
             timeout 60s git pull --rebase --autostash \
@@ -129,6 +137,54 @@ safe_git_repo_update() {
                 || log_warn "Pull/rebase failed for $repo_name."
         fi
     ) || log_warn "Git operation failed on $repo_path"
+}
+
+self_update_preflight() {
+    [ "${FEDORA_UPDATE_REEXEC:-0}" = "1" ] && return 0
+    [ "${DRY_RUN:-false}" = "true" ] && return 0
+    should_run "self" || return 0
+
+    local repo_path="${SCRIPT_DIR:-$HOME/projects/update}"
+    [ -d "$repo_path/.git" ] || return 0
+
+    local dirty
+    dirty="$(git -C "$repo_path" status --porcelain 2>/dev/null || true)"
+    if [ -n "$dirty" ]; then
+        echo -e "  ${YELLOW}[SKIP] Local changes in fedora-update; skipping pre-flight self-update.${RESET}"
+        return 0
+    fi
+
+    local upstream_ref
+    upstream_ref="$(git -C "$repo_path" rev-parse '@{u}' 2>/dev/null || true)"
+    [ -z "$upstream_ref" ] && return 0
+
+    local ssh_cmd="ssh -o BatchMode=yes -o ConnectTimeout=10"
+    if ! GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="$ssh_cmd" timeout 20s git -C "$repo_path" fetch --quiet origin 2>/dev/null; then
+        echo -e "  ${YELLOW}^ WARNING: Could not fetch origin for fedora-update (offline or unreachable); continuing with local copy.${RESET}"
+        return 0
+    fi
+
+    local local_head upstream_head
+    local_head="$(git -C "$repo_path" rev-parse HEAD 2>/dev/null || true)"
+    upstream_head="$(git -C "$repo_path" rev-parse '@{u}' 2>/dev/null || true)"
+    if [ -n "$local_head" ] && [ -n "$upstream_head" ] && [ "$local_head" = "$upstream_head" ]; then
+        export FEDORA_UPDATE_PREFLIGHT_DONE=1
+        return 0
+    fi
+
+    local old_short new_short
+    old_short="$(git -C "$repo_path" rev-parse --short HEAD 2>/dev/null || echo '?')"
+    if GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="$ssh_cmd" timeout 30s git -C "$repo_path" pull --rebase --autostash --quiet 2>/dev/null; then
+        new_short="$(git -C "$repo_path" rev-parse --short HEAD 2>/dev/null || echo '?')"
+        if [ "$old_short" != "$new_short" ]; then
+            echo -e "  ${GREEN}[OK] fedora-update updated (${old_short} -> ${new_short}); restarting with latest version...${RESET}"
+            export FEDORA_UPDATE_REEXEC=1
+            exec "$SCRIPT_PATH" "$@"
+        fi
+        export FEDORA_UPDATE_PREFLIGHT_DONE=1
+    else
+        echo -e "  ${YELLOW}^ WARNING: Pre-flight pull failed for fedora-update; continuing with local copy.${RESET}"
+    fi
 }
 
 _update_or_install_go_tool() {
