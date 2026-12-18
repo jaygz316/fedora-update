@@ -46,7 +46,9 @@ case "$arch" in
 esac
 
 if [ -n "$arch_dir" ]; then
+    # Use the 0th staging UUID bucket so partial staged rollouts are picked up immediately
     local manifest_data; manifest_data="$(curl -s --max-time 5 \
+        -H 'x-user-staging-id: 00000000-0000-0000-0000-000000000000' \
         'https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-x64-linux.yml' \
         2>/dev/null || true)"
     local current_ver=""; [ -f "$antigravity_dir/.version" ] && current_ver="$(cat "$antigravity_dir/.version" 2>/dev/null || true)"
