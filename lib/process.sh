@@ -37,7 +37,7 @@ get_android_studio_pids() {
 }
 
 get_antigravity_desktop_pids() {
-    local pids; pids="$(pgrep -x antigravity 2>/dev/null || true)"
+    local pids; pids="$(pgrep -x antigravity-app 2>/dev/null || true; pgrep -x antigravity 2>/dev/null || true)"
     local valid_pids=()
     for pid in $pids; do
         _is_process_excluded "$pid" && continue

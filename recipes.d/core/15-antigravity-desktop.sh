@@ -2,8 +2,17 @@
 step "Core: Google Antigravity Desktop"
 local antigravity_dir="$HOME/.local/opt/antigravity"
 
+_antigravity_desktop_bin() {
+    if [ -x "$antigravity_dir/antigravity-app" ]; then
+        echo "$antigravity_dir/antigravity-app"
+    else
+        echo "$antigravity_dir/antigravity"
+    fi
+}
+
 _ensure_antigravity_desktop_launchers() {
     mkdir -p "$HOME/.local/share/applications" "$HOME/Desktop" "$HOME/.local/bin"
+    local bin_path; bin_path="$(_antigravity_desktop_bin)"
     local asar_file="$antigravity_dir/resources/app.asar"
     if [ -f "$asar_file" ] && [ ! -f "$antigravity_dir/icon.png" ]; then
         python3 "$SCRIPT_DIR/helpers/asar_icon.py" "$asar_file" "$antigravity_dir/icon.png" 2>/dev/null || true
@@ -13,11 +22,12 @@ _ensure_antigravity_desktop_launchers() {
         cp "$antigravity_dir/icon.png" "$HOME/.local/share/icons/hicolor/512x512/apps/antigravity.png" 2>/dev/null || true
     fi
     if [ ! -f "$HOME/.local/share/applications/antigravity.desktop" ] || \
-       ! grep -q "^StartupWMClass=Antigravity" "$HOME/.local/share/applications/antigravity.desktop" 2>/dev/null; then
+       ! grep -q "^StartupWMClass=Antigravity" "$HOME/.local/share/applications/antigravity.desktop" 2>/dev/null || \
+       ! grep -q "^Exec=${bin_path} --no-sandbox$" "$HOME/.local/share/applications/antigravity.desktop" 2>/dev/null; then
         cat << DESKTOP > "$HOME/.local/share/applications/antigravity.desktop"
 [Desktop Entry]
 Name=Antigravity
-Exec=$antigravity_dir/antigravity --no-sandbox
+Exec=$bin_path --no-sandbox
 Icon=$antigravity_dir/icon.png
 Type=Application
 Terminal=false
@@ -27,11 +37,16 @@ DESKTOP
         cp "$HOME/.local/share/applications/antigravity.desktop" "$HOME/Desktop/" 2>/dev/null || true
         chmod +x "$HOME/Desktop/antigravity.desktop" 2>/dev/null || true
     fi
+    if [ -f "$HOME/.config/autostart/antigravity.desktop" ] && \
+       ! grep -q "^Exec=${bin_path} --no-sandbox$" "$HOME/.config/autostart/antigravity.desktop" 2>/dev/null; then
+        cp "$HOME/.local/share/applications/antigravity.desktop" "$HOME/.config/autostart/antigravity.desktop" 2>/dev/null || true
+        systemctl --user daemon-reload 2>/dev/null || true
+    fi
     if [ ! -f "$HOME/.local/bin/antigravity" ] || \
-       ! grep -q "exec \"$antigravity_dir/antigravity\"" "$HOME/.local/bin/antigravity" 2>/dev/null; then
+       ! grep -q "exec \"$bin_path\"" "$HOME/.local/bin/antigravity" 2>/dev/null; then
         cat << WRAPPER > "$HOME/.local/bin/antigravity"
 #!/bin/bash
-exec "$antigravity_dir/antigravity" --no-sandbox "\$@"
+exec "$bin_path" --no-sandbox "\$@"
 WRAPPER
         chmod +x "$HOME/.local/bin/antigravity"
     fi
@@ -68,7 +83,7 @@ if [ -n "$arch_dir" ]; then
             get_antigravity_desktop_pids \
             is_antigravity_desktop_running \
             "antigravity" \
-            "$antigravity_dir/antigravity --no-sandbox" \
+            "$HOME/.local/bin/antigravity" \
             _ensure_antigravity_desktop_launchers \
             "user"
     fi
