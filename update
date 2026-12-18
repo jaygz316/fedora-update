@@ -157,10 +157,9 @@ MODULE_KEYS=(); MODULE_LABELS=(); MODULE_DURATIONS=()
 main() {
     tty_snapshot
     trap _on_exit EXIT
+    self_update_preflight "${ORIG_ARGS[@]}"
     [ "${#APP_QUERIES[@]}" -gt 0 ] && resolve_app_queries
     [ "$APP_MENU" = "true" ] && select_apps_interactively
-
-    self_update_preflight "${ORIG_ARGS[@]}"
 
     init_logging
     local START_TIME; START_TIME=$(date +%s)

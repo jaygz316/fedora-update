@@ -142,7 +142,10 @@ safe_git_repo_update() {
 self_update_preflight() {
     [ "${FEDORA_UPDATE_REEXEC:-0}" = "1" ] && return 0
     [ "${DRY_RUN:-false}" = "true" ] && return 0
-    should_run "self" || return 0
+    local _sk
+    for _sk in "${SKIP_MODULES[@]}"; do
+        [ "$_sk" = "self" ] && return 0
+    done
 
     local repo_path="${SCRIPT_DIR:-$HOME/projects/update}"
     [ -d "$repo_path/.git" ] || return 0
