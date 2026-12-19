@@ -52,6 +52,10 @@ for repo in "${repos[@]}"; do
             echo "SKIP_DIRTY|$rname|" > "$res_file"
             exit 0
         fi
+        if [ -d "$repo/.git/rebase-merge" ] || [ -d "$repo/.git/rebase-apply" ] || [ -f "$repo/.git/MERGE_HEAD" ]; then
+            echo "SKIP_DIRTY|$rname|" > "$res_file"
+            exit 0
+        fi
         upstream_ref="$(git -C "$repo" rev-parse '@{u}' 2>/dev/null || true)"
         if [ -z "$upstream_ref" ]; then
             echo "SKIP_NO_UPSTREAM|$rname|" > "$res_file"
@@ -62,18 +66,26 @@ for repo in "${repos[@]}"; do
             echo "FAILED|$rname|fetch failed" > "$res_file"
             exit 0
         fi
-        local_head="$(git -C "$repo" rev-parse HEAD 2>/dev/null || true)"
-        upstream_head="$(git -C "$repo" rev-parse '@{u}' 2>/dev/null || true)"
-        if [ -n "$local_head" ] && [ -n "$upstream_head" ] && [ "$local_head" = "$upstream_head" ]; then
+        ahead=0; behind=0
+        read -r ahead behind < <(git -C "$repo" rev-list --left-right --count HEAD...@{u} 2>/dev/null || echo "0 0")
+        if [ "${behind:-0}" -eq 0 ] && [ "${ahead:-0}" -eq 0 ]; then
             echo "UP_TO_DATE|$rname|" > "$res_file"
             exit 0
         fi
+        if [ "${behind:-0}" -eq 0 ] && [ "${ahead:-0}" -gt 0 ]; then
+            echo "SKIP_AHEAD|$rname|${ahead} ahead" > "$res_file"
+            exit 0
+        fi
+        if [ "${ahead:-0}" -gt 0 ] && [ "${behind:-0}" -gt 0 ]; then
+            echo "SKIP_DIVERGED|$rname|${ahead} ahead, ${behind} behind" > "$res_file"
+            exit 0
+        fi
         old_short="$(git -C "$repo" rev-parse --short HEAD 2>/dev/null || echo '?')"
-        if GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="$ssh_cmd" timeout 45s git -C "$repo" pull --rebase --autostash --quiet >> "$target_log" 2>&1; then
+        if GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="$ssh_cmd" timeout 45s git -C "$repo" pull --ff-only --quiet >> "$target_log" 2>&1; then
             new_short="$(git -C "$repo" rev-parse --short HEAD 2>/dev/null || echo '?')"
             echo "UPDATED|$rname|${old_short}..${new_short}" > "$res_file"
         else
-            echo "FAILED|$rname|pull/rebase failed" > "$res_file"
+            echo "FAILED|$rname|fast-forward pull failed" > "$res_file"
         fi
     ) &
     pids+=($!)
@@ -81,8 +93,8 @@ done
 
 wait "${pids[@]}" 2>/dev/null || true
 
-local updated_cnt=0 uptodate_cnt=0 dirty_cnt=0 noupstream_cnt=0 failed_cnt=0
-local updated_list=() failed_list=()
+local updated_cnt=0 uptodate_cnt=0 dirty_cnt=0 noupstream_cnt=0 ahead_cnt=0 diverged_cnt=0 failed_cnt=0
+local updated_list=() diverged_list=() failed_list=()
 local f status name detail
 for f in "$tmp_dir"/*.res; do
     [ -f "$f" ] || continue
@@ -92,6 +104,8 @@ for f in "$tmp_dir"/*.res; do
         UP_TO_DATE)       uptodate_cnt=$((uptodate_cnt + 1)) ;;
         SKIP_DIRTY)       dirty_cnt=$((dirty_cnt + 1)) ;;
         SKIP_NO_UPSTREAM) noupstream_cnt=$((noupstream_cnt + 1)) ;;
+        SKIP_AHEAD)       ahead_cnt=$((ahead_cnt + 1)) ;;
+        SKIP_DIVERGED)    diverged_cnt=$((diverged_cnt + 1)); diverged_list+=("${name} (${detail})") ;;
         FAILED)           failed_cnt=$((failed_cnt + 1)); failed_list+=("${name} (${detail})") ;;
     esac
 done
@@ -103,6 +117,12 @@ if [ "${#updated_list[@]}" -gt 0 ]; then
         log_info "Updated: $item"
     done
 fi
+if [ "${#diverged_list[@]}" -gt 0 ]; then
+    local item
+    for item in "${diverged_list[@]}"; do
+        log_info "Skipped (diverged): $item"
+    done
+fi
 if [ "${#failed_list[@]}" -gt 0 ]; then
     local item
     for item in "${failed_list[@]}"; do
@@ -110,4 +130,8 @@ if [ "${#failed_list[@]}" -gt 0 ]; then
     done
 fi
 
-log_ok "Synced $total repos: $updated_cnt updated, $uptodate_cnt up to date, $dirty_cnt skipped (dirty), $noupstream_cnt skipped (no upstream), $failed_cnt failed."
+local summary="${updated_cnt} updated, ${uptodate_cnt} up to date, ${dirty_cnt} skipped (dirty), ${noupstream_cnt} skipped (no upstream)"
+[ "$ahead_cnt" -gt 0 ] && summary+=", ${ahead_cnt} skipped (ahead)"
+[ "$diverged_cnt" -gt 0 ] && summary+=", ${diverged_cnt} skipped (diverged)"
+summary+=", ${failed_cnt} failed"
+log_ok "Synced $total repos: ${summary}."
