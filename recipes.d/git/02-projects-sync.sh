@@ -47,6 +47,11 @@ for repo in "${repos[@]}"; do
     local rname; rname="$(basename "$repo")"
     (
         res_file="$tmp_dir/${idx}.res"
+        lock_file="${XDG_RUNTIME_DIR:-/tmp}/fedora-update-git-${rname}.lock"
+        if command -v flock &>/dev/null; then
+            exec 9>"$lock_file"
+            flock -w 60 9 || { echo "FAILED|$rname|lock timeout" > "$res_file"; exit 0; }
+        fi
         dirty="$(git -C "$repo" status --porcelain 2>/dev/null || true)"
         if [ -n "$dirty" ]; then
             echo "SKIP_DIRTY|$rname|" > "$res_file"

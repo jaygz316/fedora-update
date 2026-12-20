@@ -26,6 +26,8 @@ _recipe_run_status() {
         vscode-extensions)     is_vscode_running              && echo "running" || echo "idle" ;;
         agy-cli)               is_cli_running "agy"           && echo "running" || echo "idle" ;;
         herdr-cli)             is_cli_running "herdr"         && echo "running" || echo "idle" ;;
+        bambu-studio)          is_bambu_studio_running        && echo "running" || echo "idle" ;;
+        hostlink)              is_hostlink_linux_running      && echo "running" || echo "idle" ;;
         claude-code)           is_cli_running "claude"        && echo "running" || echo "idle" ;;
         *)                     echo "recipe" ;;
     esac
@@ -44,6 +46,7 @@ _match_recipe_by_query() {
         ollama)                q_low="ollama-models";         q_norm="ollamamodels" ;;
         agy)                   q_low="agy-cli";               q_norm="agycli" ;;
         herdr)                 q_low="herdr-cli";             q_norm="herdrcli" ;;
+        hostlink-linux|hostlink-client|hostlink-server) q_low="hostlink"; q_norm="hostlink" ;;
     esac
 
     local mod r slug title slug_norm title_norm base_low

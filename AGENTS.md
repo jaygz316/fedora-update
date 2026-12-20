@@ -30,8 +30,8 @@ fedora-update/
 │   ├── android_canary.py  # Android Studio Canary metadata resolver
 │   ├── asar_icon.py       # Electron asar icon extractor
 │   └── sync_agent_configs.py # Canonical ~/.agents skill, rule, subagent & MCP syncer
-└── recipes.d/             # Isolated tool recipes by category (48 total)
-    ├── core/              # Baseline fleet tools (22 recipes)
+└── recipes.d/             # Isolated tool recipes by category (49 total)
+    ├── core/              # Baseline fleet tools (23 recipes)
     ├── dnf/               # DNF upgrades, cleanups & KWin ABI rebuilds (4 recipes)
     ├── flatpak/           # Flatpak applications & runtimes (2 recipes)
     ├── snap/              # Snap packages & runtimes (1 recipe)
@@ -52,7 +52,7 @@ fedora-update/
 
 ## Fleet tiering
 
-### Core fleet baseline (`recipes.d/core/`, 22 recipes)
+### Core fleet baseline (`recipes.d/core/`, 23 recipes)
 
 | Component | Recipe file | Install / update method |
 |---|---|---|
@@ -78,6 +78,7 @@ fedora-update/
 | RustDesk | `21-rustdesk.sh` | GitHub Releases RPM (`rustdesk/rustdesk`) via `swap_rpm_app` |
 | OpenLogi | `22-openlogi.sh` | GitHub Releases RPM (`AprilNEA/OpenLogi`) via `swap_rpm_app` |
 | Bambu Studio | `23-bambu-studio.sh` | GitHub Releases AppImage (`bambulab/BambuStudio`, tracks betas & stable, prefers Fedora/Ubuntu 24.04) via AppManager |
+| Hostlink | `24-hostlink.sh` | Local repo (`~/projects/hostlink`): rebuilds `hostlink-linux` desktop client and/or `hostlink.service` server daemon when installed |
 
 ### Dynamic installed-only modules
 
@@ -93,7 +94,7 @@ fedora-update/
 
 ## Key operating rules
 
-1. **Active app protection.** By default, running apps (`Antigravity Desktop`, `Android Studio`, `Agy`, `Claude Code`, `Herdr`, `RustDesk`, `OpenLogi`, `Bambu Studio`, `NV Broadcast`) are skipped so active sessions are not interrupted. `--force` downloads and stages updates first, closes only for the swap (checking `_is_ancestor_process` so the script never kills its own parent IDE/terminal), and relaunches.
+1. **Active app protection.** By default, running apps (`Antigravity Desktop`, `Android Studio`, `Agy`, `Claude Code`, `Herdr`, `RustDesk`, `OpenLogi`, `Bambu Studio`, `Hostlink`, `NV Broadcast`) are skipped so active sessions are not interrupted. `--force` downloads and stages updates first, closes only for the swap (checking `_is_ancestor_process` so the script never kills its own parent IDE/terminal), and relaunches.
 2. **Targeted updates.** `update --app` opens an interactive menu; `update --app <name>` force-updates one recipe; `update --force=<name>` runs the suite while only restarting `<name>`.
 3. **Auto-restart (`--restart` / `-r`).** Implies `--force` and `--firmware`; reuses `REBOOT_CHECK_RC` or runs `dnf needs-restarting -r` and `firmware_reboot_pending`.
 4. **Syncthing non-interference.** Never modify Syncthing config or `.stignore` from update recipes. Skip `git pull --rebase` if `git status --porcelain` is non-empty.

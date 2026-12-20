@@ -60,6 +60,10 @@ echo -e "\033[1m[*] Testing Bambu Studio targeted force-update (--app bambu-stud
 "$SCRIPT_DIR/update" --app bambu-studio --dry-run > /dev/null
 echo -e "  \033[0;32m[OK] --app bambu-studio dry-run completed cleanly\033[0m"
 
+echo -e "\033[1m[*] Testing Hostlink targeted force-update (--app hostlink --dry-run)...\033[0m"
+"$SCRIPT_DIR/update" --app hostlink --dry-run > /dev/null
+echo -e "  \033[0;32m[OK] --app hostlink dry-run completed cleanly\033[0m"
+
 echo -e "\033[1m[*] Verifying removed recipes stay rejected...\033[0m"
 if "$SCRIPT_DIR/update" --app antigravity-ide --dry-run > /dev/null 2>&1; then
     echo "Expected --app antigravity-ide to fail after recipe removal"; exit 1
