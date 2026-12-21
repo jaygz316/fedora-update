@@ -82,8 +82,8 @@ func SelfUpdatePreflight(ctx context.Context, opts cli.Options, repoDir string, 
 	}
 
 	oldShort, _ := gitOutput(ctx, 10*time.Second, repoDir, "", "rev-parse", "--short", "HEAD")
-	if err := gitRunToLog(ctx, 30*time.Second, repoDir, gitFastSSHCommand, log.LogWriter(), "pull", "--rebase", "--autostash", "--quiet"); err != nil {
-		log.Warn("Pre-flight pull failed for fedora-update; continuing with local copy.")
+	if err := gitRunToLog(ctx, 30*time.Second, repoDir, gitFastSSHCommand, log.LogWriter(), "rebase", "--autostash", "@{u}"); err != nil {
+		log.Warn("Pre-flight rebase failed for fedora-update; continuing with local copy.")
 		return false
 	}
 	newShort, _ := gitOutput(ctx, 10*time.Second, repoDir, "", "rev-parse", "--short", "HEAD")

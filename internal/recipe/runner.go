@@ -86,6 +86,7 @@ type Runner struct {
 	Locks        *lock.Manager
 	State        *SharedState
 	TTY          *ui.TTYGuard
+	Observer     Observer
 }
 
 func (rn *Runner) arch() string {
@@ -104,6 +105,12 @@ func (rn *Runner) resolveForce(r Recipe) bool {
 
 func (rn *Runner) explicitTarget(force bool) bool {
 	return force && (len(rn.Selected) > 0 || len(rn.ForceTargets) > 0)
+}
+
+func (rn *Runner) restoreTTY() {
+	if rn.TTY != nil {
+		rn.TTY.Restore()
+	}
 }
 
 func (rn *Runner) newContext(r Recipe, log *ui.Logger) *Context {
@@ -128,40 +135,67 @@ func (rn *Runner) newContext(r Recipe, log *ui.Logger) *Context {
 	}
 }
 
-func (rn *Runner) runSingle(ctx context.Context, r Recipe, log *ui.Logger) {
+func (rn *Runner) runSingle(ctx context.Context, modKey string, r Recipe, log *ui.Logger) {
+	if rn.Observer != nil {
+		rn.Observer.OnRecipeStart(modKey, r.Slug, r.Title)
+		log.SetHook(func(kind ui.LogEventKind, msg string) {
+			rn.Observer.OnRecipeLog(modKey, r.Slug, kind, msg)
+		})
+		defer log.SetHook(nil)
+	}
+	t0 := time.Now()
 	rc := rn.newContext(r, log)
-	if err := r.Run(ctx, rc); err != nil {
+	err := r.Run(ctx, rc)
+	if err != nil {
 		log.Warn(r.Title + ": " + err.Error())
 	}
-	rn.TTY.Restore()
+	if rn.Observer != nil {
+		rn.Observer.OnRecipeDone(modKey, r.Slug, time.Since(t0), err)
+	}
+	rn.restoreTTY()
+}
+
+func toSummaries(recs []Recipe) []RecipeSummary {
+	out := make([]RecipeSummary, len(recs))
+	for i, r := range recs {
+		out[i] = RecipeSummary{Slug: r.Slug, Title: r.Title}
+	}
+	return out
+}
+
+func moduleNeedsBootstrap(modKey string) bool {
+	return modKey == "core" || modKey == "dev"
 }
 
 // RunAll executes core bootstrap, the parallel module wave, and cleanup, returning module durations.
+// When not sequential, independent wave modules (dnf, flatpak, snap, firmware, ai, git, self)
+// start immediately alongside core-bootstrap while core (non-bootstrap) and dev wait for bootstrap.
 func (rn *Runner) RunAll(ctx context.Context) []ModuleDuration {
 	totalSteps := ComputeTotalSteps(rn.Recipes, rn.Opts, rn.Selected)
 	rn.Log.SetTotalSteps(totalSteps)
 
-	var durations []ModuleDuration
-	stepCursor := 0
-	sequential := os.Getenv("UPDATE_SEQUENTIAL") == "1"
+	termW := rn.TermW
+	if termW == nil {
+		termW = io.Discard
+	}
+	logW := rn.LogW
+	if logW == nil {
+		logW = io.Discard
+	}
 
-	// 1. Core Bootstrap (concurrent with optional After dependency gating)
+	sequential := os.Getenv("UPDATE_SEQUENTIAL") == "1"
+	stepCursor := 0
+
+	// Build complete execution plan upfront with canonical step offsets.
 	var boot []Recipe
 	for _, r := range ActiveRecipes(rn.Recipes, "core", rn.Opts, rn.Selected, true) {
 		if r.Bootstrap {
 			boot = append(boot, r)
 		}
 	}
-	if len(boot) > 0 {
-		t0 := time.Now()
-		rn.runBatch(ctx, boot, stepCursor, totalSteps, rn.TermW, rn.LogW, sequential)
-		stepCursor += len(boot)
-		elapsed := time.Since(t0)
-		durations = append(durations, ModuleDuration{Key: "core-bootstrap", Label: "Core Bootstrap", Duration: elapsed})
-		rn.Log.Printf("  %s[core bootstrap time: %s]%s\n", ui.Cyan, ui.FormatDuration(elapsed), ui.Reset)
-	}
+	bootStart := stepCursor
+	stepCursor += len(boot)
 
-	// 2. Parallel module wave (everything except cleanup)
 	type waveItem struct {
 		meta      ModuleMeta
 		recipes   []Recipe
@@ -180,57 +214,135 @@ func (rn *Runner) RunAll(ctx context.Context) []ModuleDuration {
 		stepCursor += len(recs)
 	}
 
-	if len(wave) == 1 || sequential {
+	cleanupRecs := ActiveRecipes(rn.Recipes, "cleanup", rn.Opts, rn.Selected, false)
+	cleanupStart := stepCursor
+
+	if rn.Observer != nil {
+		var plans []ModulePlan
+		if len(boot) > 0 {
+			plans = append(plans, ModulePlan{Key: "core-bootstrap", Label: "Core Bootstrap", Recipes: toSummaries(boot)})
+		}
 		for _, w := range wave {
-			dur := rn.runModule(ctx, w.meta.Key, w.recipes, w.stepStart, totalSteps, rn.TermW, rn.LogW, sequential)
-			durations = append(durations, ModuleDuration{Key: w.meta.Key, Label: w.meta.Label, Duration: dur})
+			plans = append(plans, ModulePlan{Key: w.meta.Key, Label: w.meta.Label, Recipes: toSummaries(w.recipes)})
 		}
-	} else if len(wave) > 1 {
-		type jobRes struct {
-			termStream *OrderedStream
-			fullBuf    bytes.Buffer
-			dur        time.Duration
-			done       chan struct{}
+		if len(cleanupRecs) > 0 {
+			plans = append(plans, ModulePlan{Key: "cleanup", Label: "System Cleanup", Recipes: toSummaries(cleanupRecs)})
 		}
-		jobs := make([]*jobRes, len(wave))
-		for i, w := range wave {
-			j := &jobRes{
-				termStream: NewOrderedStream(),
-				done:       make(chan struct{}),
-			}
-			jobs[i] = j
-			go func(w waveItem, j *jobRes) {
-				defer close(j.done)
-				defer j.termStream.Close()
-				j.dur = rn.runModule(ctx, w.meta.Key, w.recipes, w.stepStart, totalSteps, j.termStream, &j.fullBuf, sequential)
-			}(w, j)
-		}
-		for i, j := range jobs {
-			j.termStream.DrainTo(rn.TermW)
-			<-j.done
-			_, _ = rn.LogW.Write(j.fullBuf.Bytes())
-			rn.TTY.Restore()
-			durations = append(durations, ModuleDuration{Key: wave[i].meta.Key, Label: wave[i].meta.Label, Duration: j.dur})
-		}
+		rn.Observer.OnInit(plans, totalSteps)
 	}
 
-	// 3. Cleanup module (parallel except RunLast)
-	cleanupRecs := ActiveRecipes(rn.Recipes, "cleanup", rn.Opts, rn.Selected, false)
+	var durations []ModuleDuration
+
+	if sequential {
+		if len(boot) > 0 {
+			dur := rn.runBootstrap(ctx, boot, bootStart, totalSteps, termW, logW, true)
+			durations = append(durations, ModuleDuration{Key: "core-bootstrap", Label: "Core Bootstrap", Duration: dur})
+		}
+		for _, w := range wave {
+			dur := rn.runModule(ctx, w.meta.Key, w.recipes, w.stepStart, totalSteps, termW, logW, true)
+			durations = append(durations, ModuleDuration{Key: w.meta.Key, Label: w.meta.Label, Duration: dur})
+		}
+		if len(cleanupRecs) > 0 {
+			dur := rn.runModule(ctx, "cleanup", cleanupRecs, cleanupStart, totalSteps, termW, logW, true)
+			durations = append(durations, ModuleDuration{Key: "cleanup", Label: "System Cleanup", Duration: dur})
+		}
+		return durations
+	}
+
+	// Parallel mode: overlap core-bootstrap with independent wave modules at t=0.
+	type jobRes struct {
+		termStream *OrderedStream
+		fullBuf    bytes.Buffer
+		dur        time.Duration
+		done       chan struct{}
+	}
+
+	var bootJob *jobRes
+	bootDone := make(chan struct{})
+	if len(boot) > 0 {
+		bootJob = &jobRes{
+			termStream: NewOrderedStream(),
+			done:       bootDone,
+		}
+		go func(j *jobRes) {
+			defer close(j.done)
+			defer j.termStream.Close()
+			j.dur = rn.runBootstrap(ctx, boot, bootStart, totalSteps, j.termStream, &j.fullBuf, false)
+		}(bootJob)
+	} else {
+		close(bootDone)
+	}
+
+	waveJobs := make([]*jobRes, len(wave))
+	for i, w := range wave {
+		j := &jobRes{
+			termStream: NewOrderedStream(),
+			done:       make(chan struct{}),
+		}
+		waveJobs[i] = j
+		waitBoot := moduleNeedsBootstrap(w.meta.Key) && len(boot) > 0
+		go func(w waveItem, j *jobRes, waitBoot bool) {
+			defer close(j.done)
+			defer j.termStream.Close()
+			if waitBoot {
+				select {
+				case <-bootDone:
+				case <-ctx.Done():
+					return
+				}
+			}
+			j.dur = rn.runModule(ctx, w.meta.Key, w.recipes, w.stepStart, totalSteps, j.termStream, &j.fullBuf, false)
+		}(w, j, waitBoot)
+	}
+
+	if bootJob != nil {
+		bootJob.termStream.DrainTo(termW)
+		<-bootJob.done
+		_, _ = logW.Write(bootJob.fullBuf.Bytes())
+		rn.restoreTTY()
+		durations = append(durations, ModuleDuration{Key: "core-bootstrap", Label: "Core Bootstrap", Duration: bootJob.dur})
+	}
+	for i, j := range waveJobs {
+		j.termStream.DrainTo(termW)
+		<-j.done
+		_, _ = logW.Write(j.fullBuf.Bytes())
+		rn.restoreTTY()
+		durations = append(durations, ModuleDuration{Key: wave[i].meta.Key, Label: wave[i].meta.Label, Duration: j.dur})
+	}
+
 	if len(cleanupRecs) > 0 {
-		dur := rn.runModule(ctx, "cleanup", cleanupRecs, stepCursor, totalSteps, rn.TermW, rn.LogW, sequential)
+		dur := rn.runModule(ctx, "cleanup", cleanupRecs, cleanupStart, totalSteps, termW, logW, false)
 		durations = append(durations, ModuleDuration{Key: "cleanup", Label: "System Cleanup", Duration: dur})
 	}
 
 	return durations
 }
 
+func (rn *Runner) runBootstrap(ctx context.Context, boot []Recipe, stepStart, totalSteps int, termW, logW io.Writer, sequential bool) time.Duration {
+	if rn.Observer != nil {
+		rn.Observer.OnModuleStart("core-bootstrap")
+	}
+	t0 := time.Now()
+	rn.runBatch(ctx, "core-bootstrap", boot, stepStart, totalSteps, termW, logW, sequential)
+	elapsed := time.Since(t0)
+	modLog := ui.NewLogger(termW, logW)
+	modLog.Printf("  %s[core bootstrap time: %s]%s\n", ui.Cyan, ui.FormatDuration(elapsed), ui.Reset)
+	if rn.Observer != nil {
+		rn.Observer.OnModuleDone("core-bootstrap", elapsed)
+	}
+	return elapsed
+}
+
 func (rn *Runner) runModule(ctx context.Context, modKey string, recs []Recipe, stepStart, totalSteps int, termW, logW io.Writer, sequential bool) time.Duration {
+	if rn.Observer != nil {
+		rn.Observer.OnModuleStart(modKey)
+	}
 	t0 := time.Now()
 	modLog := ui.NewLogger(termW, logW)
 
 	switch modKey {
-	case "core", "ai", "dev":
-		rn.runBatch(ctx, recs, stepStart, totalSteps, termW, logW, sequential)
+	case "core", "ai", "dev", "git":
+		rn.runBatch(ctx, modKey, recs, stepStart, totalSteps, termW, logW, sequential)
 	case "cleanup":
 		var par, last []Recipe
 		for _, r := range recs {
@@ -240,31 +352,33 @@ func (rn *Runner) runModule(ctx context.Context, modKey string, recs []Recipe, s
 				par = append(par, r)
 			}
 		}
-		rn.runBatch(ctx, par, stepStart, totalSteps, termW, logW, sequential)
-		for i, r := range last {
-			child := modLog.NewChild(termW, logW, stepStart+len(par)+i, totalSteps)
-			rn.runSingle(ctx, r, child)
-		}
+		ordered := make([]Recipe, 0, len(recs))
+		ordered = append(ordered, par...)
+		ordered = append(ordered, last...)
+		rn.runBatch(ctx, modKey, ordered, stepStart, totalSteps, termW, logW, sequential)
 	default:
 		for i, r := range recs {
 			child := modLog.NewChild(termW, logW, stepStart+i, totalSteps)
-			rn.runSingle(ctx, r, child)
+			rn.runSingle(ctx, modKey, r, child)
 		}
 	}
 
 	elapsed := time.Since(t0)
 	modLog.Printf("  %s[%s time: %s]%s\n", ui.Cyan, modKey, ui.FormatDuration(elapsed), ui.Reset)
+	if rn.Observer != nil {
+		rn.Observer.OnModuleDone(modKey, elapsed)
+	}
 	return elapsed
 }
 
-func (rn *Runner) runBatch(ctx context.Context, recs []Recipe, stepStart, totalSteps int, termW, logW io.Writer, sequential bool) {
+func (rn *Runner) runBatch(ctx context.Context, modKey string, recs []Recipe, stepStart, totalSteps int, termW, logW io.Writer, sequential bool) {
 	if len(recs) == 0 {
 		return
 	}
 	if len(recs) == 1 || sequential {
 		for i, r := range recs {
 			child := rn.Log.NewChild(termW, logW, stepStart+i, totalSteps)
-			rn.runSingle(ctx, r, child)
+			rn.runSingle(ctx, modKey, r, child)
 		}
 		return
 	}
@@ -305,7 +419,7 @@ func (rn *Runner) runBatch(ctx context.Context, recs []Recipe, stepStart, totalS
 				}
 			}
 			child := rn.Log.NewChild(j.termStream, &j.fullBuf, assigned, totalSteps)
-			rn.runSingle(ctx, r, child)
+			rn.runSingle(ctx, modKey, r, child)
 		}(r, j, assigned, waitCh)
 	}
 
@@ -313,6 +427,6 @@ func (rn *Runner) runBatch(ctx context.Context, recs []Recipe, stepStart, totalS
 		j.termStream.DrainTo(termW)
 		<-j.done
 		_, _ = logW.Write(j.fullBuf.Bytes())
-		rn.TTY.Restore()
+		rn.restoreTTY()
 	}
 }

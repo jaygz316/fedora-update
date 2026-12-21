@@ -101,8 +101,7 @@ func updateHostlinkClient(ctx context.Context, rc *recipe.Context, repoDir, clie
 		rc.Log.Skip("Hostlink Linux client is running; update (" + util.ShortSHA(prevSHA) + " -> " + util.ShortSHA(clientSHA) + ") is available (use --force to update).")
 		return
 	}
-	if _, err := rc.Exec.Output(ctx, "pkg-config", "--exists", "gtk4", "libadwaita-1", "cairo", "dav1d"); err != nil {
-		rc.Log.Warn("Missing GTK4/libadwaita/cairo/dav1d devel headers for hostlink-linux (install gtk4-devel libadwaita-devel cairo-devel libdav1d-devel); skipping client build.")
+	if !ensureHostlinkClientDeps(ctx, rc) {
 		return
 	}
 
@@ -141,6 +140,71 @@ func updateHostlinkClient(ctx context.Context, rc *recipe.Context, repoDir, clie
 	if wasRunning {
 		proc.Restart(ctx, rc.Log, rc.Opts.DryRun, rc.LogFilePath, "Hostlink", "hostlink-linux", "hostlink-linux", proc.HostlinkLinuxPIDs)
 	}
+}
+
+func ensureHostlinkClientDeps(ctx context.Context, rc *recipe.Context) bool {
+	allLibs := []string{"gtk4", "libadwaita-1", "cairo", "dav1d", "libavcodec", "libavutil", "libswscale"}
+	if _, err := rc.Exec.Output(ctx, "pkg-config", append([]string{"--exists"}, allLibs...)...); err == nil {
+		return true
+	}
+
+	basePkg := []struct {
+		lib string
+		pkg string
+	}{
+		{"gtk4", "gtk4-devel"},
+		{"libadwaita-1", "libadwaita-devel"},
+		{"cairo", "cairo-devel"},
+		{"dav1d", "libdav1d-devel"},
+	}
+	var missing []string
+	for _, item := range basePkg {
+		if _, err := rc.Exec.Output(ctx, "pkg-config", "--exists", item.lib); err != nil {
+			missing = append(missing, item.pkg)
+		}
+	}
+
+	ffmpegLibs := []struct {
+		lib     string
+		freePkg string
+	}{
+		{"libavcodec", "libavcodec-free-devel"},
+		{"libavutil", "libavutil-free-devel"},
+		{"libswscale", "libswscale-free-devel"},
+	}
+	var missingFFmpeg []struct {
+		lib     string
+		freePkg string
+	}
+	for _, item := range ffmpegLibs {
+		if _, err := rc.Exec.Output(ctx, "pkg-config", "--exists", item.lib); err != nil {
+			missingFFmpeg = append(missingFFmpeg, item)
+		}
+	}
+	if len(missingFFmpeg) > 0 {
+		if _, err := rc.Exec.Output(ctx, "rpm", "-q", "ffmpeg-free"); err == nil {
+			for _, item := range missingFFmpeg {
+				missing = append(missing, item.freePkg)
+			}
+		} else {
+			missing = append(missing, "ffmpeg-devel")
+		}
+	}
+
+	if len(missing) == 0 {
+		return true
+	}
+	if _, hasDNF := execx.LookPath("dnf"); hasDNF {
+		rc.Log.Action("Installing missing Hostlink client build deps (" + strings.Join(missing, " ") + ")...")
+		args := append([]string{"dnf", "install", "-y"}, missing...)
+		if err := rc.Exec.RunSilentLog(ctx, "sudo", args...); err == nil {
+			if _, verr := rc.Exec.Output(ctx, "pkg-config", append([]string{"--exists"}, allLibs...)...); verr == nil {
+				return true
+			}
+		}
+	}
+	rc.Log.Warn("Missing build headers for hostlink-linux (install " + strings.Join(missing, " ") + "); skipping client build.")
+	return false
 }
 
 func updateHostlinkServer(ctx context.Context, rc *recipe.Context, repoDir, serviceFile, stampPath string) {

@@ -19,13 +19,15 @@ func PythonPip() recipe.Recipe {
 				_, err := rc.Exec.Output(ctx, "python3", "-c", "import pip")
 				return err == nil
 			}
-			if !hasPip() {
+			pipOK := hasPip()
+			if !pipOK {
 				rc.Log.Bootstrap("Installing python3-pip...")
 				if err := rc.Exec.RunOrDry(ctx, "sudo", "dnf", "install", "-y", "python3-pip"); err != nil {
 					_ = rc.Exec.RunOrDry(ctx, "python3", "-m", "ensurepip", "--user")
 				}
+				pipOK = hasPip()
 			}
-			if hasPip() {
+			if pipOK {
 				_ = rc.Exec.RunSilentLog(ctx, "python3", "-m", "pip", "install", "--user", "--upgrade", "pip")
 				rc.Log.Ok("pip up to date.")
 			} else {

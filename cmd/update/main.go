@@ -14,6 +14,9 @@ import (
 	"syscall"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+	"golang.org/x/term"
+
 	"github.com/jaygz316/fedora-update/internal/agentsync"
 	"github.com/jaygz316/fedora-update/internal/cli"
 	"github.com/jaygz316/fedora-update/internal/env"
@@ -24,11 +27,41 @@ import (
 	"github.com/jaygz316/fedora-update/internal/recipe"
 	"github.com/jaygz316/fedora-update/internal/recipes"
 	"github.com/jaygz316/fedora-update/internal/restart"
+	"github.com/jaygz316/fedora-update/internal/tui"
 	"github.com/jaygz316/fedora-update/internal/ui"
 )
 
 func main() {
 	os.Exit(run(os.Args))
+}
+
+func shouldUseTUI(opts cli.Options) bool {
+	if opts.Plain || os.Getenv("UPDATE_PLAIN") == "1" || os.Getenv("CI") != "" {
+		return false
+	}
+	return term.IsTerminal(int(os.Stdout.Fd())) && term.IsTerminal(int(os.Stdin.Fd()))
+}
+
+func buildModeBadges(opts cli.Options, selected map[string]bool) []string {
+	var badges []string
+	if opts.DryRun {
+		badges = append(badges, "DRY-RUN")
+	}
+	switch {
+	case len(selected) > 0:
+		badges = append(badges, "TARGETED")
+	case len(opts.ForceTargets) > 0:
+		badges = append(badges, "SELECTIVE")
+	case opts.ForceUpdate:
+		badges = append(badges, "FORCE")
+	}
+	if opts.DoTrim {
+		badges = append(badges, "TRIM")
+	}
+	if opts.FirmwareUpdate {
+		badges = append(badges, "FIRMWARE")
+	}
+	return badges
 }
 
 func run(argv []string) int {
@@ -134,27 +167,10 @@ func run(argv []string) int {
 
 	logger := ui.NewLogger(os.Stdout, logW)
 	startTime := time.Now()
-
-	if opts.DryRun {
-		logger.Printf("%s%s============================================================\n   DRY-RUN MODE — No system changes will be made\n============================================================%s\n\n", ui.Bold, ui.Yellow, ui.Reset)
-	}
-	switch {
-	case len(selected) > 0:
-		logger.Printf("%s%s============================================================\n   TARGETED FORCE MODE — Updating %d selected application(s)\n============================================================%s\n\n", ui.Bold, ui.Magenta, len(selected), ui.Reset)
-	case len(opts.ForceTargets) > 0:
-		logger.Printf("%s%s============================================================\n   SELECTIVE FORCE MODE — Force-restarting: %s\n============================================================%s\n\n", ui.Bold, ui.Magenta, strings.Join(opts.ForceTargets, " "), ui.Reset)
-	case opts.ForceUpdate:
-		logger.Printf("%s%s============================================================\n   FORCE MODE — Running apps will be closed for updates & restarted\n============================================================%s\n\n", ui.Bold, ui.Magenta, ui.Reset)
-	}
-
 	logDisplay := logPath
 	if logDisplay == "" {
 		logDisplay = "(dry-run)"
 	}
-	logger.Printf("%s%s============================================================%s\n", ui.Bold, ui.Cyan, ui.Reset)
-	logger.Printf("%s%s          Starting Fedora Fleet Maintenance Suite           %s\n", ui.Bold, ui.Cyan, ui.Reset)
-	logger.Printf("%s%s  Log: %s%s\n", ui.Bold, ui.Cyan, logDisplay, ui.Reset)
-	logger.Printf("%s%s============================================================%s\n\n", ui.Bold, ui.Cyan, ui.Reset)
 
 	if !opts.DryRun && exePath != "" {
 		localBin := filepath.Join(homeDir, ".local", "bin")
@@ -170,36 +186,123 @@ func run(argv []string) int {
 	locks := lock.NewManager()
 	state := recipe.NewSharedState(preflightDone)
 
-	runner := &recipe.Runner{
-		Recipes:      allRecipes,
-		Opts:         opts,
-		Selected:     selected,
-		ForceTargets: forceTargets,
-		RepoDir:      repoDir,
-		HomeDir:      homeDir,
-		Arch:         runtime.GOARCH,
-		Log:          logger,
-		LogFilePath:  logPath,
-		TermW:        os.Stdout,
-		LogW:         logW,
-		Locks:        locks,
-		State:        state,
-		TTY:          ttyGuard,
-	}
+	var (
+		durations     []recipe.ModuleDuration
+		totalDuration time.Duration
+	)
 
-	durations := runner.RunAll(ctx)
-	totalDuration := time.Since(startTime)
+	if shouldUseTUI(opts) {
+		fileOnlyLog := ui.NewLogger(io.Discard, logW)
+		fileOnlyLog.Printf("============================================================\n")
+		fileOnlyLog.Printf("          Starting Fedora Fleet Maintenance Suite           \n")
+		fileOnlyLog.Printf("  Log: %s\n", logDisplay)
+		fileOnlyLog.Printf("============================================================\n\n")
 
-	logger.Printf("\n%s%s============================================================%s\n", ui.Bold, ui.Cyan, ui.Reset)
-	logger.Printf("%s%s                     Execution Summary                      %s\n", ui.Bold, ui.Cyan, ui.Reset)
-	logger.Printf("%s%s============================================================%s\n", ui.Bold, ui.Cyan, ui.Reset)
-	for _, d := range durations {
-		logger.Printf("  %-24s %s\n", d.Label+":", ui.FormatDuration(d.Duration))
+		runCtx, cancelRun := context.WithCancel(ctx)
+		defer cancelRun()
+
+		tuiModel := tui.NewModel(tui.Config{
+			Title:      "Fedora Fleet Maintenance Suite",
+			ModeBadges: buildModeBadges(opts, selected),
+			LogDisplay: logDisplay,
+			DryRun:     opts.DryRun,
+			CancelRun:  cancelRun,
+		})
+		prog := tea.NewProgram(tuiModel, tea.WithAltScreen())
+		obs := tui.NewProgramObserver(prog)
+
+		runner := &recipe.Runner{
+			Recipes:      allRecipes,
+			Opts:         opts,
+			Selected:     selected,
+			ForceTargets: forceTargets,
+			RepoDir:      repoDir,
+			HomeDir:      homeDir,
+			Arch:         runtime.GOARCH,
+			Log:          fileOnlyLog,
+			LogFilePath:  logPath,
+			TermW:        io.Discard,
+			LogW:         logW,
+			Locks:        locks,
+			State:        state,
+			TTY:          nil,
+			Observer:     obs,
+		}
+
+		runnerDone := make(chan struct{})
+		go func() {
+			defer close(runnerDone)
+			durs := runner.RunAll(runCtx)
+			elapsed := time.Since(startTime)
+			prog.Send(tui.RunFinishedMsg{Durations: durs, TotalElapsed: elapsed})
+			durations = durs
+			totalDuration = elapsed
+		}()
+
+		finalModel, perr := prog.Run()
+		obs.Stop()
+		if perr != nil {
+			cancelRun()
+		}
+		if fm, ok := finalModel.(tui.Model); ok && fm.Canceled() {
+			cancelRun()
+		}
+		<-runnerDone
+		ttyGuard.Restore()
+
+		if totalDuration == 0 {
+			totalDuration = time.Since(startTime)
+		}
+
+		writePlainSummary(fileOnlyLog, durations, totalDuration, logDisplay)
+		rebootReq := state.RebootCheckRC.Load() == 1 || state.FirmwareReboot.Load()
+		if fm, ok := finalModel.(tui.Model); ok {
+			_, _ = fmt.Fprint(os.Stdout, tui.RenderFinalSummary(fm, logDisplay, rebootReq, state.FirmwareReboot.Load()))
+		} else {
+			writePlainSummary(logger, durations, totalDuration, logDisplay)
+		}
+		if fm, ok := finalModel.(tui.Model); ok && fm.Canceled() {
+			return 130
+		}
+	} else {
+		if opts.DryRun {
+			logger.Printf("%s%s============================================================\n   DRY-RUN MODE — No system changes will be made\n============================================================%s\n\n", ui.Bold, ui.Yellow, ui.Reset)
+		}
+		switch {
+		case len(selected) > 0:
+			logger.Printf("%s%s============================================================\n   TARGETED FORCE MODE — Updating %d selected application(s)\n============================================================%s\n\n", ui.Bold, ui.Magenta, len(selected), ui.Reset)
+		case len(opts.ForceTargets) > 0:
+			logger.Printf("%s%s============================================================\n   SELECTIVE FORCE MODE — Force-restarting: %s\n============================================================%s\n\n", ui.Bold, ui.Magenta, strings.Join(opts.ForceTargets, " "), ui.Reset)
+		case opts.ForceUpdate:
+			logger.Printf("%s%s============================================================\n   FORCE MODE — Running apps will be closed for updates & restarted\n============================================================%s\n\n", ui.Bold, ui.Magenta, ui.Reset)
+		}
+
+		logger.Printf("%s%s============================================================%s\n", ui.Bold, ui.Cyan, ui.Reset)
+		logger.Printf("%s%s          Starting Fedora Fleet Maintenance Suite           %s\n", ui.Bold, ui.Cyan, ui.Reset)
+		logger.Printf("%s%s  Log: %s%s\n", ui.Bold, ui.Cyan, logDisplay, ui.Reset)
+		logger.Printf("%s%s============================================================%s\n\n", ui.Bold, ui.Cyan, ui.Reset)
+
+		runner := &recipe.Runner{
+			Recipes:      allRecipes,
+			Opts:         opts,
+			Selected:     selected,
+			ForceTargets: forceTargets,
+			RepoDir:      repoDir,
+			HomeDir:      homeDir,
+			Arch:         runtime.GOARCH,
+			Log:          logger,
+			LogFilePath:  logPath,
+			TermW:        os.Stdout,
+			LogW:         logW,
+			Locks:        locks,
+			State:        state,
+			TTY:          ttyGuard,
+		}
+
+		durations = runner.RunAll(ctx)
+		totalDuration = time.Since(startTime)
+		writePlainSummary(logger, durations, totalDuration, logDisplay)
 	}
-	logger.Printf("%s------------------------------------------------------------%s\n", ui.Cyan, ui.Reset)
-	logger.Printf("  %s%-24s %s%s\n", ui.Bold, "Total Time:", ui.FormatDuration(totalDuration), ui.Reset)
-	logger.Printf("%s  Log File:                %s%s\n", ui.Cyan, logDisplay, ui.Reset)
-	logger.Printf("%s%s============================================================%s\n\n", ui.Bold, ui.Cyan, ui.Reset)
 
 	if !opts.DryRun && (os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != "") {
 		if _, ok := execx.LookPath("notify-send"); ok {
@@ -213,6 +316,19 @@ func run(argv []string) int {
 	}
 
 	execRunner := &execx.Runner{DryRun: opts.DryRun, Log: logger, Locks: locks}
-	restart.MaybeAutoRestart(ctx, opts, execRunner, logger, logPath, int(state.RebootCheckRC.Load()))
+	restart.HandlePostUpdate(ctx, opts, execRunner, logger, logPath, int(state.RebootCheckRC.Load()), state.FirmwareReboot.Load())
 	return 0
+}
+
+func writePlainSummary(log *ui.Logger, durations []recipe.ModuleDuration, totalDuration time.Duration, logDisplay string) {
+	log.Printf("\n%s%s============================================================%s\n", ui.Bold, ui.Cyan, ui.Reset)
+	log.Printf("%s%s                     Execution Summary                      %s\n", ui.Bold, ui.Cyan, ui.Reset)
+	log.Printf("%s%s============================================================%s\n", ui.Bold, ui.Cyan, ui.Reset)
+	for _, d := range durations {
+		log.Printf("  %-24s %s\n", d.Label+":", ui.FormatDuration(d.Duration))
+	}
+	log.Printf("%s------------------------------------------------------------%s\n", ui.Cyan, ui.Reset)
+	log.Printf("  %s%-24s %s%s\n", ui.Bold, "Total Time:", ui.FormatDuration(totalDuration), ui.Reset)
+	log.Printf("%s  Log File:                %s%s\n", ui.Cyan, logDisplay, ui.Reset)
+	log.Printf("%s%s============================================================%s\n\n", ui.Bold, ui.Cyan, ui.Reset)
 }

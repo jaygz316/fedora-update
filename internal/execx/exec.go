@@ -34,7 +34,13 @@ func needsRPMLock(name string, args []string) bool {
 	if name != "sudo" || len(args) == 0 {
 		return false
 	}
-	return args[0] == "dnf" || args[0] == "rpm"
+	if args[0] == "rpm" {
+		return true
+	}
+	if args[0] == "dnf" {
+		return len(args) < 2 || args[1] != "needs-restarting"
+	}
+	return false
 }
 
 func (r *Runner) wrapLock(ctx context.Context, name string, args []string, fn func() error) error {

@@ -59,7 +59,8 @@ func EnsurePasswordlessSudo(ctx context.Context, log *ui.Logger, dryRun bool) fu
 		}
 	}
 
-	if sudoNonInteractive(ctx) {
+	sudoOK := sudoNonInteractive(ctx)
+	if sudoOK {
 		writePolkit()
 		log.Ok("Passwordless sudo & Polkit verified.")
 	} else if dryRun {
@@ -82,7 +83,8 @@ func EnsurePasswordlessSudo(ctx context.Context, log *ui.Logger, dryRun bool) fu
 				_ = exec.CommandContext(ctx, "sudo", "chmod", "0440", sudoersFile).Run()
 				_ = exec.CommandContext(ctx, "sudo", "chown", "root:root", sudoersFile).Run()
 				writePolkit()
-				if sudoNonInteractive(ctx) {
+				sudoOK = sudoNonInteractive(ctx)
+				if sudoOK {
 					log.Ok("Passwordless sudo configured for " + username + ".")
 				} else {
 					log.Warn("Configured rules but validation returned non-zero.")
@@ -95,7 +97,7 @@ func EnsurePasswordlessSudo(ctx context.Context, log *ui.Logger, dryRun bool) fu
 		}
 	}
 
-	if !sudoNonInteractive(ctx) {
+	if !sudoOK {
 		return noop
 	}
 

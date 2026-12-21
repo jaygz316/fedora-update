@@ -77,6 +77,16 @@ func TestParse(t *testing.T) {
 			want: Options{OnlyModule: "core", SkipModules: []string{"dnf", "flatpak", "snap"}, OrigArgs: []string{"--only", "core", "--skip=dnf,flatpak", "--skip", "snap"}},
 		},
 		{
+			name: "plain flag",
+			argv: []string{"update", "--plain", "--dry-run"},
+			want: Options{Plain: true, DryRun: true, OrigArgs: []string{"--plain", "--dry-run"}},
+		},
+		{
+			name: "no-tui flag",
+			argv: []string{"update", "--no-tui"},
+			want: Options{Plain: true, OrigArgs: []string{"--no-tui"}},
+		},
+		{
 			name: "help flag",
 			argv: []string{"update", "--help"},
 			want: Options{ShowHelp: true, OrigArgs: []string{"--help"}},

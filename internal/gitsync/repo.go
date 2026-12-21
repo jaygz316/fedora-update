@@ -112,11 +112,11 @@ func SafeRepoUpdate(ctx context.Context, log *ui.Logger, repoPath string, dryRun
 		log.Ok(name + " is already up to date.")
 		return
 	}
-	log.Info("Pulling upstream changes into " + name + "...")
-	if err := gitRunToLog(ctx, 60*time.Second, repoPath, gitSSHCommand, log.LogWriter(), "pull", "--rebase", "--autostash"); err == nil {
+	log.Info("Rebasing onto upstream changes in " + name + "...")
+	if err := gitRunToLog(ctx, 60*time.Second, repoPath, gitSSHCommand, log.LogWriter(), "rebase", "--autostash", "@{u}"); err == nil {
 		log.Ok(name + " synchronized.")
 	} else {
-		log.Warn("Pull/rebase failed for " + name + ".")
+		log.Warn("Rebase failed for " + name + ".")
 	}
 }
 
@@ -156,8 +156,8 @@ func FastForwardSync(ctx context.Context, locks *lock.Manager, logW io.Writer, r
 	if oldShort == "" {
 		oldShort = "?"
 	}
-	if err := gitRunToLog(ctx, 45*time.Second, repoPath, gitFastSSHCommand, logW, "pull", "--ff-only", "--quiet"); err != nil {
-		return SyncResult{Status: StatusFailed, Name: name, Detail: "fast-forward pull failed"}
+	if err := gitRunToLog(ctx, 45*time.Second, repoPath, gitFastSSHCommand, logW, "merge", "--ff-only", "--quiet", "@{u}"); err != nil {
+		return SyncResult{Status: StatusFailed, Name: name, Detail: "fast-forward merge failed"}
 	}
 	newShort, _ := gitOutput(ctx, 10*time.Second, repoPath, "", "rev-parse", "--short", "HEAD")
 	if newShort == "" {

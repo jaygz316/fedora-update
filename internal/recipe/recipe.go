@@ -37,6 +37,7 @@ var ModuleOrder = []ModuleMeta{
 type SharedState struct {
 	NpmGlobalSynced atomic.Bool
 	RebootCheckRC   atomic.Int32
+	FirmwareReboot  atomic.Bool
 	PreflightDone   bool
 }
 

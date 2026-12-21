@@ -20,6 +20,7 @@ type Options struct {
 	AppMenu        bool
 	AppQueries     []string
 	ForceTargets   []string
+	Plain          bool
 	ShowHelp       bool
 	OrigArgs       []string
 }
@@ -106,6 +107,8 @@ func Parse(argv []string) Options {
 			opts.SkipModules = append(opts.SkipModules, splitCSV(val)...)
 		case arg == "--dry-run" || arg == "-n":
 			opts.DryRun = true
+		case arg == "--plain" || arg == "--no-tui":
+			opts.Plain = true
 		case arg == "-h" || arg == "--help":
 			opts.ShowHelp = true
 		}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,7 +18,7 @@ import (
 	"github.com/jaygz316/fedora-update/internal/ui"
 )
 
-// OllamaModels upgrades the Ollama binary and pulls installed models concurrently (max 4 workers).
+// OllamaModels upgrades the Ollama binary and pulls installed models concurrently (max 6 workers).
 func OllamaModels() recipe.Recipe {
 	return recipe.Recipe{
 		Module: "ai",
@@ -122,7 +123,7 @@ func OllamaModels() recipe.Recipe {
 
 			rc.Log.Info(fmt.Sprintf("Updating %d installed Ollama models concurrently...", len(models)))
 			bufs := make([]bytes.Buffer, len(models))
-			sem := make(chan struct{}, 4)
+			sem := make(chan struct{}, 6)
 			var wg sync.WaitGroup
 			for i, m := range models {
 				wg.Add(1)
@@ -130,7 +131,7 @@ func OllamaModels() recipe.Recipe {
 					defer wg.Done()
 					sem <- struct{}{}
 					defer func() { <-sem }()
-					sub := ui.NewLogger(&bufs[idx], rc.Log.LogWriter())
+					sub := ui.NewLogger(&bufs[idx], io.Discard)
 					sub.SetStepStart(time.Now())
 					sub.Substep(idx+1, len(models), "Pulling "+model+"...")
 					if rc.Opts.DryRun {
