@@ -37,14 +37,17 @@ func Upgrade() recipe.Recipe {
 				return nil
 			}
 
+			changed := false
 			rc.Log.Action("Refreshing metadata & resolving updates in a single pass...")
 			code, _ := rc.Exec.StreamLines(ctx, "sudo", []string{"dnf", "upgrade", "--refresh", "-y"}, nil, func(line string) {
 				switch {
 				case util.ContainsAny(line, "Upgrading:", "Installing:", "Removing:", "Replacing:", "Replaced:"):
+					changed = true
 					rc.Log.Printf("  %s%s%s\n", ui.Cyan, line, ui.Reset)
 				case util.ContainsAny(line, "Total download size", "Downloading Packages"):
 					rc.Log.Printf("  %s%s%s\n", ui.Bold, line, ui.Reset)
 				case strings.Contains(line, "Running transaction"):
+					changed = true
 					rc.Log.Action("Applying package updates (this may take several minutes if kernel/drivers update)...")
 				case strings.Contains(line, "Preparing"):
 					rc.Log.Printf("  %s... %s%s\n", ui.Cyan, line, ui.Reset)
@@ -58,6 +61,9 @@ func Upgrade() recipe.Recipe {
 					rc.Log.Printf("  %s%s%s\n", ui.Red, line, ui.Reset)
 				}
 			})
+			if changed || code != 0 {
+				rc.State.DNFChanged.Store(true)
+			}
 			if code != 0 {
 				rc.Log.Warn(fmt.Sprintf("DNF upgrade had issues (exit %d), continuing...", code))
 			}

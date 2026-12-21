@@ -55,9 +55,7 @@ func Syncthing() recipe.Recipe {
 			}
 			if _, ok := execx.LookPath("firewall-cmd"); ok {
 				if _, err := rc.Exec.Output(ctx, "systemctl", "is-active", "--quiet", "firewalld"); err == nil {
-					_ = rc.Exec.RunSilentLog(ctx, "sudo", "firewall-cmd", "--add-service=syncthing", "--permanent")
-					_ = rc.Exec.RunSilentLog(ctx, "sudo", "firewall-cmd", "--add-port=8384/tcp", "--permanent")
-					_ = rc.Exec.RunSilentLog(ctx, "sudo", "firewall-cmd", "--reload")
+					ensureSyncthingFirewall(ctx, rc)
 				}
 			}
 			if _, err := rc.Exec.Output(ctx, "systemctl", "--user", "is-active", "--quiet", "syncthing.service"); err != nil {
@@ -66,5 +64,20 @@ func Syncthing() recipe.Recipe {
 			rc.Log.Ok("Syncthing running, GUI on 0.0.0.0:8384.")
 			return nil
 		},
+	}
+}
+
+func ensureSyncthingFirewall(ctx context.Context, rc *recipe.Context) {
+	if _, err := rc.Exec.Output(ctx, "sudo", "firewall-cmd", "--query-service=syncthing"); err != nil {
+		_ = rc.Exec.RunSilentLog(ctx, "sudo", "firewall-cmd", "--add-service=syncthing")
+	}
+	if _, err := rc.Exec.Output(ctx, "sudo", "firewall-cmd", "--query-service=syncthing", "--permanent"); err != nil {
+		_ = rc.Exec.RunSilentLog(ctx, "sudo", "firewall-cmd", "--add-service=syncthing", "--permanent")
+	}
+	if _, err := rc.Exec.Output(ctx, "sudo", "firewall-cmd", "--query-port=8384/tcp"); err != nil {
+		_ = rc.Exec.RunSilentLog(ctx, "sudo", "firewall-cmd", "--add-port=8384/tcp")
+	}
+	if _, err := rc.Exec.Output(ctx, "sudo", "firewall-cmd", "--query-port=8384/tcp", "--permanent"); err != nil {
+		_ = rc.Exec.RunSilentLog(ctx, "sudo", "firewall-cmd", "--add-port=8384/tcp", "--permanent")
 	}
 }

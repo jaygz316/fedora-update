@@ -48,12 +48,47 @@ func Run(ctx context.Context, home, exePath string, installWatcher bool) error {
 	return nil
 }
 
+var skipConflictWalkDirs = map[string]bool{
+	".git":                        true,
+	"node_modules":                true,
+	"__pycache__":                 true,
+	".stversions":                 true,
+	".stfolder":                   true,
+	"antigravity-browser-profile": true,
+	"antigravity-backup":          true,
+	"antigravity-ide":             true,
+	"antigravity-acp":             true,
+	"cache":                       true,
+	"backups":                     true,
+	"backup-conversations":        true,
+	"file-history":                true,
+	"paste-cache":                 true,
+	"shell-snapshots":             true,
+	"session-env":                 true,
+	"debug":                       true,
+	"telemetry":                   true,
+	"code_tracker":                true,
+	"sidecar_data":                true,
+	"implicit":                    true,
+	"plugin_data":                 true,
+	"builtin":                     true,
+	"worktrees":                   true,
+	"crashes":                     true,
+	"daemon":                      true,
+	"presence":                    true,
+	".system_generated":           true,
+	"tmp":                         true,
+}
+
 // CleanSyncConflicts deletes Syncthing .sync-conflict- files under ~/.agents, ~/.claude, and ~/.gemini.
 func CleanSyncConflicts(p Paths) {
 	for _, root := range []string{p.AgentsDir, p.ClaudeDir, p.GeminiDir} {
 		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil
+			}
+			if d.IsDir() && path != root && skipConflictWalkDirs[d.Name()] {
+				return filepath.SkipDir
 			}
 			if !d.IsDir() && strings.Contains(d.Name(), ".sync-conflict-") {
 				_ = os.Remove(path)

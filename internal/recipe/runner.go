@@ -341,7 +341,7 @@ func (rn *Runner) runModule(ctx context.Context, modKey string, recs []Recipe, s
 	modLog := ui.NewLogger(termW, logW)
 
 	switch modKey {
-	case "core", "ai", "dev", "git":
+	case "core", "dnf", "ai", "dev", "git":
 		rn.runBatch(ctx, modKey, recs, stepStart, totalSteps, termW, logW, sequential)
 	case "cleanup":
 		var par, last []Recipe

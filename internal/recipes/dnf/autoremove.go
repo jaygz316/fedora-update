@@ -14,6 +14,7 @@ func Autoremove() recipe.Recipe {
 		Module: "dnf",
 		Slug:   "autoremove",
 		Title:  "Removing unused DNF dependencies",
+		After:  "upgrade",
 		Run: func(ctx context.Context, rc *recipe.Context) error {
 			if _, ok := execx.LookPath("dnf"); !ok {
 				rc.Log.SkipStep("DNF Autoremove", "dnf not found")

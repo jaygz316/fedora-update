@@ -36,6 +36,7 @@ var ModuleOrder = []ModuleMeta{
 // SharedState carries cross-recipe state safely across concurrent goroutines.
 type SharedState struct {
 	NpmGlobalSynced atomic.Bool
+	DNFChanged      atomic.Bool
 	RebootCheckRC   atomic.Int32
 	FirmwareReboot  atomic.Bool
 	PreflightDone   bool

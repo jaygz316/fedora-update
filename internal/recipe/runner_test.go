@@ -308,3 +308,89 @@ func TestRunnerObserverEvents(t *testing.T) {
 		t.Fatalf("recipeLogs = %d, want >= 5", obs.recipeLogs)
 	}
 }
+
+func TestRunnerDNFBatchAfterChains(t *testing.T) {
+	var upgradeDone, autoremoveDone atomic.Bool
+	var autoSawUpgrade, cleanSawAuto, iaSawUpgrade atomic.Bool
+	var iaRanWithAuto atomic.Bool
+	autoStarted := make(chan struct{})
+
+	recs := []Recipe{
+		{
+			Module: "dnf", Slug: "upgrade", Title: "upgrade",
+			Run: func(ctx context.Context, rc *Context) error {
+				rc.Log.Step("upgrade")
+				time.Sleep(25 * time.Millisecond)
+				upgradeDone.Store(true)
+				return nil
+			},
+		},
+		{
+			Module: "dnf", Slug: "autoremove", Title: "autoremove", After: "upgrade",
+			Run: func(ctx context.Context, rc *Context) error {
+				rc.Log.Step("autoremove")
+				autoSawUpgrade.Store(upgradeDone.Load())
+				close(autoStarted)
+				time.Sleep(40 * time.Millisecond)
+				autoremoveDone.Store(true)
+				return nil
+			},
+		},
+		{
+			Module: "dnf", Slug: "clean", Title: "clean", After: "autoremove",
+			Run: func(ctx context.Context, rc *Context) error {
+				rc.Log.Step("clean")
+				cleanSawAuto.Store(autoremoveDone.Load())
+				return nil
+			},
+		},
+		{
+			Module: "dnf", Slug: "inputactions", Title: "inputactions", After: "upgrade",
+			Run: func(ctx context.Context, rc *Context) error {
+				rc.Log.Step("inputactions")
+				iaSawUpgrade.Store(upgradeDone.Load())
+				<-autoStarted
+				if !autoremoveDone.Load() {
+					iaRanWithAuto.Store(true)
+				}
+				return nil
+			},
+		},
+	}
+
+	var termBuf, logBuf bytes.Buffer
+	rn := &Runner{
+		Recipes: recs,
+		Opts:    cli.Options{},
+		Log:     ui.NewLogger(&termBuf, &logBuf),
+		TermW:   &termBuf,
+		LogW:    &logBuf,
+		Locks:   lock.NewManager(),
+		State:   NewSharedState(false),
+	}
+	rn.RunAll(context.Background())
+
+	if !autoSawUpgrade.Load() {
+		t.Error("expected autoremove to wait for upgrade")
+	}
+	if !cleanSawAuto.Load() {
+		t.Error("expected clean to wait for autoremove")
+	}
+	if !iaSawUpgrade.Load() {
+		t.Error("expected inputactions to wait for upgrade")
+	}
+	if !iaRanWithAuto.Load() {
+		t.Error("expected inputactions to overlap with autoremove")
+	}
+
+	re := regexp.MustCompile(`\[\+\] \[(\d+)/(\d+)\]`)
+	matches := re.FindAllStringSubmatch(termBuf.String(), -1)
+	if len(matches) != 4 {
+		t.Fatalf("got %d steps, want 4:\n%s", len(matches), termBuf.String())
+	}
+	for i, m := range matches {
+		if m[1] != fmt.Sprintf("%d", i+1) || m[2] != "4" {
+			t.Fatalf("step %d got [%s/%s], want [%d/4]", i, m[1], m[2], i+1)
+		}
+	}
+}
