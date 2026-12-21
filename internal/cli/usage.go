@@ -31,12 +31,14 @@ Options:
   --trim             Also perform SSD TRIM (fstrim -av)
   --restart, -r      Reboot automatically after updates if a reboot is required
                      (30s countdown; press any key to cancel). Implies --force
-                     and --firmware
+                     and --firmware. Without --restart, interactive runs prompt
+                     to reboot when required
   --firmware         Install LVFS firmware updates (BIOS, UEFI dbx, ...) instead
                      of only checking; staged firmware applies on next reboot
   --only=MODULE      Run only one section: core|dnf|flatpak|snap|firmware|ai|dev|git|self|cleanup
   --skip=MODULES     Skip sections; comma-separated or repeated
                      e.g. --skip=dnf,flatpak  or  --skip=dnf --skip=flatpak
+  --plain, --no-tui  Disable the live TUI dashboard and stream plain ANSI logs
   --dry-run, -n      Preview without making system changes
   -h, --help         Show this help
 
