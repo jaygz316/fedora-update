@@ -1,7 +1,7 @@
 # AGENTS.md — Fedora Multi-Node Update & Maintenance Suite (`fedora-update`)
 
 - Repository: [fedora-update](file:///home/jay/projects/update) (`github.com/jaygz316/fedora-update`)
-- Language: Go (Go 1.26, `golang.org/x/sys`, `golang.org/x/term`)
+- Language: Go (Go 1.26, `golang.org/x/sys`, `golang.org/x/term`, `github.com/charmbracelet/bubbletea`, `github.com/charmbracelet/lipgloss`)
 - Target OS: Fedora Linux (workstation, development, VM, personal)
 - Sync layer: GitHub-first self-update on start with atomic Go rebuild + `syscall.Exec` re-exec (`~/projects/*` synced via Git; Syncthing kept for `~/.gemini`, `~/.agents`, `~/.claude`, `~/Documents`, `~/keystores` — not `~/projects`)
 - Entry point: [`cmd/update/main.go`](file:///home/jay/projects/update/cmd/update/main.go) (built to `bin/update`, symlinked as `~/.local/bin/update` and `~/.local/bin/update-all`)
@@ -13,26 +13,27 @@ Every subsystem and every recipe lives in its own focused, single-purpose Go fil
 
 ```
 fedora-update/
-├── cmd/update/main.go          # Thin CLI entrypoint (~210 lines)
-├── go.mod / go.sum             # Go module (golang.org/x/sys, golang.org/x/term)
+├── cmd/update/main.go          # Thin CLI entrypoint (TUI vs plain mode, summary, post-update reboot)
+├── go.mod / go.sum             # Go module (x/sys, x/term, bubbletea, lipgloss)
 ├── Makefile                    # build, install, test, vet, lint, verify, clean
 ├── .github/workflows/ci.yml    # Go CI: gofmt, vet, test -race, build, dry-run smoke checks
 └── internal/
-    ├── cli/                    # Flag parsing (including update-all argv0, install, sync-agents) & usage
+    ├── cli/                    # Flag parsing (including update-all argv0, --plain/--no-tui, install, sync-agents) & usage
     ├── env/                    # PATH enrichment, pure-Go nvm.go resolver, CleanColorEnv, sudo/polkit keepalive
-    ├── ui/                     # Thread-safe Logger, ANSI codes, log rotation (keep 10), TTYGuard (termios)
+    ├── ui/                     # Thread-safe Logger (+ LogHook events), ANSI codes, log rotation (keep 10), TTYGuard (termios)
+    ├── tui/                    # Live Bubble Tea dashboard (styles, events/ProgramObserver, model, view & final summary card)
     ├── lock/                   # In-process + flock(2) Manager (RPM lock & per-repo git locks)
-    ├── execx/                  # Command runner with dry-run, RPM auto-locking, line streaming, ExitCode
+    ├── execx/                  # Command runner with dry-run, RPM auto-locking (exempting dnf needs-restarting), line streaming, ExitCode
     ├── proc/                   # Native /proc Snapshot + *From matchers, ancestor guard, SafeStop, Restart
     ├── netx/                   # Shared pooled HTTP client, FastDownload (LogWriter), cached-gh GitHub API
     ├── appswap/                # SyncTarApp, SwapRPMApp, and declarative SyncGitHubRPM
-    ├── gitsync/                # SafeRepoUpdate, locked FastForwardSync (LogWriter), Go SelfUpdatePreflight
+    ├── gitsync/                # SafeRepoUpdate, locked FastForwardSync (fetch + merge/rebase, no double fetch), Go SelfUpdatePreflight
     ├── androidcanary/          # Pure Go Android Studio Canary HTML + updates.xml resolver (pooled client)
     ├── asar/                   # Pure Go Electron app.asar icon.png extractor
     ├── agentsync/              # Pure Go ~/.agents conflict cleanup, skills/rules/MCP sync, systemd watcher
-    ├── restart/                # fwupdmgr JSON pending-reboot check & cancellable --restart countdown
+    ├── restart/                # fwupdmgr JSON pending-reboot check, interactive [y/N] reboot prompt & --restart countdown
     ├── install/                # Idempotent bootstrap (~/.local/bin symlinks, Syncthing 0.0.0.0:8384, watcher)
-    ├── recipe/                 # ModuleOrder, Recipe (After gating, Snapshot check), Selector, double-buffered OrderedStream Runner
+    ├── recipe/                 # ModuleOrder, Recipe (After gating, Snapshot check), Selector, Observer, overlapping OrderedStream Runner
     └── recipes/                # All 49 isolated recipes + all.go canonical registry + util/ shared helpers
         ├── all.go
         ├── util/               # SemverRe, FileExists, IsExec, ReadTrimmed, ShortSHA, ContainsAny
@@ -84,32 +85,33 @@ fedora-update/
 | RustDesk | `rustdesk.go` | GitHub Releases RPM (`rustdesk/rustdesk`) via `appswap.SwapRPMApp` |
 | OpenLogi | `openlogi.go` | GitHub Releases RPM (`AprilNEA/OpenLogi`) via `appswap.SwapRPMApp` + `openlogi-agent.service` |
 | Bambu Studio | `bambu_studio.go` | GitHub Releases AppImage (`bambulab/BambuStudio`, beta & stable, fedora/ubu24) via AppManager |
-| Hostlink | `hostlink.go` | Shared git flock, `~/projects/hostlink` SHA stamps, GTK4 client & `hostlink.service` daemon |
+| Hostlink | `hostlink.go` | Shared git flock, `~/projects/hostlink` SHA stamps, auto-installs missing GTK4/FFmpeg devel headers, GTK4 client & `hostlink.service` daemon |
 
 ### Dynamic installed-only modules
 
-- **OS Packages (`internal/recipes/dnf/`):** `upgrade.go`, `autoremove.go`, `clean.go`, `inputactions.go`.
-- **Flatpaks (`internal/recipes/flatpak/`):** `prune_unused.go`, `update.go`.
+- **OS Packages (`internal/recipes/dnf/`):** `upgrade.go`, `autoremove.go`, `clean.go`, `inputactions.go` (auto-installs missing Fedora build deps before rebuilding).
+- **Flatpaks (`internal/recipes/flatpak/`):** `prune_unused.go`, `update.go` (12 parallel info/remote-info workers, 15s remote timeout).
 - **Snap (`internal/recipes/snap/`):** `refresh.go`.
 - **Firmware (`internal/recipes/firmware/`):** `lvfs.go` (check-only unless `--firmware` or `--restart`).
-- **AI Runtimes (`internal/recipes/ai/`):** `claude_code.go`, `lm_studio.go`, `ollama_models.go`, `nvbroadcast.go`.
+- **AI Runtimes (`internal/recipes/ai/`):** `claude_code.go`, `lm_studio.go`, `ollama_models.go` (6 parallel pulls), `nvbroadcast.go`.
 - **Dev Toolchains (`internal/recipes/dev/`):** `sdkman.go`, `gcloud_sdk.go`, `vscode_extensions.go`, `agent_skills.go`, `distrobox.go`.
-- **Git Repositories (`internal/recipes/git/`):** `docs.go` (`~/.hermes/hermes-agent`), `projects_sync.go` (max 6 concurrent).
+- **Git Repositories (`internal/recipes/git/`):** `docs.go` (`~/.hermes/hermes-agent`), `projects_sync.go` (max 12 concurrent; runs concurrently with `git-docs`).
 - **Self-Update (`internal/recipes/self/`):** `self_update.go`.
-- **System Cleanup (`internal/recipes/cleanup/`):** `docker_prune.go`, `caches.go`, `journal_vacuum.go`, `ssd_trim.go`, `podman_prune.go`, `reboot_check.go`.
+- **System Cleanup (`internal/recipes/cleanup/`):** `docker_prune.go` (parallel image+builder prune), `caches.go` (parallel PackageKit/uv/pip), `journal_vacuum.go`, `ssd_trim.go`, `podman_prune.go`, `reboot_check.go` (concurrent `dnf needs-restarting -r/-s` + `fwupdmgr` check).
 
 ## Key operating rules
 
 1. **Active app protection.** Running apps (`Antigravity Desktop`, `Android Studio`, `Agy`, `Claude Code`, `Herdr`, `RustDesk`, `OpenLogi`, `Bambu Studio`, `Hostlink`, `NV Broadcast`, `VS Code`) are skipped by default. `--force` stages downloads first, checks `proc.IsAncestor` before shutting down, swaps, and relaunches.
 2. **Targeted updates.** `update --app` opens an interactive menu (`fzf` or numbered prompt); `update --app <name>` force-updates matching recipe(s); `update --force=<name>` runs the full suite while only force-restarting `<name>`.
-3. **Auto-restart (`--restart` / `-r`).** Implies `--force` and `--firmware`; reuses `State.RebootCheckRC` or runs `dnf needs-restarting -q -r` plus `restart.FirmwareRebootPending`, with a cancellable raw-TTY countdown (`UPDATE_RESTART_DELAY`, default 30s).
-4. **Syncthing non-interference.** Never modify Syncthing `.stignore` or pull dirty git trees.
-5. **CLI subcommands.** `update install` bootstraps symlinks, Syncthing, and the systemd watcher; `update sync-agents [--install-watcher]` runs in-process agent config syncing.
-6. **Mandatory verification.** Run `make verify` after every code change.
+3. **Live TUI & output mode.** Interactive TTY runs launch the Bubble Tea dashboard (`internal/tui/`, alt-screen, live progress bars, expandable modules, warnings drawer, final summary card). Pass `--plain` / `--no-tui` (or set `UPDATE_PLAIN=1` / `CI=1`, or pipe stdout) for plain ANSI streaming.
+4. **Reboot handling.** `--restart` / `-r` implies `--force` and `--firmware`, reuses `State.RebootCheckRC` and `State.FirmwareReboot` (or runs `dnf needs-restarting -q -r` plus `restart.FirmwareRebootPending`), and reboots after a cancellable raw-TTY countdown (`UPDATE_RESTART_DELAY`, default 30s). Without `--restart`, interactive runs prompt `Reboot now? [y/N]:` whenever a kernel/core-lib or firmware reboot is required; non-interactive runs only print the notice.
+5. **Syncthing non-interference.** Never modify Syncthing `.stignore` or pull dirty git trees.
+6. **CLI subcommands.** `update install` bootstraps symlinks, Syncthing, and the systemd watcher; `update sync-agents [--install-watcher]` runs in-process agent config syncing.
+7. **Mandatory verification.** Run `make verify` after every code change.
 
 ## Standard operating procedures
 
 - **Build & install:** `make install` (builds `bin/update` and runs `./bin/update install`).
 - **Verify:** `make verify`.
 - **Provision a fresh node:** Clone `jaygz316/fedora-update` to `~/projects/update`, run `make install`, then run `update`.
-- **Run order:** `gitsync.SelfUpdatePreflight` (rebuilds & re-execs once with `FEDORA_UPDATE_REEXEC=1` if HEAD moves) -> core bootstrap (concurrent with `After` dependency gating: `npm-global` after `node-lts`) -> parallel module wave (`core | dnf | flatpak | snap | firmware | ai | dev | git | self`, RPM ops serialized by `lock.Manager`) -> `cleanup` (parallel except `reboot-check` last).
+- **Run order:** `gitsync.SelfUpdatePreflight` (rebuilds & re-execs once with `FEDORA_UPDATE_REEXEC=1` if HEAD moves) -> parallel start of `core-bootstrap` (with `After` dependency gating: `npm-global` after `node-lts`) AND independent wave modules (`dnf | flatpak | snap | firmware | ai | git | self`, RPM mutations serialized by `lock.Manager`) while `core` (non-bootstrap) and `dev` wait for bootstrap -> `cleanup` (all recipes parallel, `RunLast` ordered last in plain-mode output).
