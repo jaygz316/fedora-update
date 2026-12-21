@@ -10,5 +10,35 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Run verification suite
-        run: ./test
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)"
+      - name: Vet
+        run: go vet ./...
+      - name: Test with race detector
+        run: go test -race ./...
+      - name: Build binary
+        run: make build
+      - name: CLI dry-run smoke checks
+        run: |
+          ./bin/update --dry-run > /dev/null
+          ./bin/update --only=core --dry-run > /dev/null
+          ./bin/update --skip=dnf,flatpak --dry-run > /dev/null
+          ./bin/update --app rustdesk --dry-run > /dev/null
+          ./bin/update --app antigravity-desktop --dry-run > /dev/null
+          ./bin/update --app inputactions --dry-run > /dev/null
+          ./bin/update --app bambu-studio --dry-run > /dev/null
+          ./bin/update --app hostlink --dry-run > /dev/null
+          ! ./bin/update --app antigravity-ide --dry-run > /dev/null 2>&1
+          ! ./bin/update --app claude-desktop --dry-run > /dev/null 2>&1
+          echo "1" | UPDATE_NO_FZF=1 ./bin/update --app --dry-run > /dev/null
+          ./bin/update -r --only=self --dry-run 2>&1 | grep -q "FORCE MODE"
+          steps="$(./bin/update --dry-run 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -oE '^\[[+-]\] \[[0-9]+/[0-9]+\]' | grep -oE '[0-9]+/[0-9]+')"
+          total="$(echo "$steps" | head -n1 | cut -d/ -f2)"
+          expected="$(seq 1 "$total" | tr '\n' ' ')"
+          actual="$(echo "$steps" | cut -d/ -f1 | tr '\n' ' ')"
+          test "$actual" = "$expected"
+          echo "Steps verified 1..$total in exact order."

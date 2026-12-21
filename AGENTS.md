@@ -1,107 +1,114 @@
 # AGENTS.md — Fedora Multi-Node Update & Maintenance Suite (`fedora-update`)
 
-- Repository: [fedora-update](file:///home/jay/projects/update)
+- Repository: [fedora-update](file:///home/jay/projects/update) (`github.com/jaygz316/fedora-update`)
+- Language: Go (Go 1.26, `golang.org/x/sys`, `golang.org/x/term`)
 - Target OS: Fedora Linux (workstation, development, VM, personal)
-- Sync layer: GitHub-first self-update on start (`~/projects/*` synced via Git; Syncthing kept for `~/.gemini`, `~/.agents`, `~/.claude`, `~/Documents`, `~/keystores` — not `~/projects`)
-- Entry points: [`update`](file:///home/jay/projects/update/update), [`update-all`](file:///home/jay/projects/update/update-all)
-- Verification gate: [`./test`](file:///home/jay/projects/update/test) and [`.github/workflows/ci.yml`](file:///home/jay/projects/update/.github/workflows/ci.yml)
+- Sync layer: GitHub-first self-update on start with atomic Go rebuild + `syscall.Exec` re-exec (`~/projects/*` synced via Git; Syncthing kept for `~/.gemini`, `~/.agents`, `~/.claude`, `~/Documents`, `~/keystores` — not `~/projects`)
+- Entry point: [`cmd/update/main.go`](file:///home/jay/projects/update/cmd/update/main.go) (built to `bin/update`, symlinked as `~/.local/bin/update` and `~/.local/bin/update-all`)
+- Verification gate: `make verify` (`gofmt`, `go vet ./...`, `golangci-lint run`, `go test -race ./...`, `make build`, CLI dry-run smoke checks & exact `1..N` step numbering) and [`.github/workflows/ci.yml`](file:///home/jay/projects/update/.github/workflows/ci.yml)
 
-## Architecture and file catalog
+## Architecture and package map
 
-`fedora-update` keeps 3 to 5 Fedora machines synchronized with one command (`update` or `update-all`). Each tool lives in an isolated file under `recipes.d/` so edits have zero blast radius across other tools.
+Every subsystem and every recipe lives in its own focused, single-purpose Go file with zero blast radius across unrelated tools.
 
 ```
 fedora-update/
-├── update                 # Thin CLI entrypoint (~230 lines) sourcing lib/*.sh
-├── update-all             # 4-line wrapper: exec update --trim "$@"
-├── install.sh             # Bootstrap symlinks, permissions, Syncthing, and ~/.agents watcher
-├── test                   # Automated verification gate (bash -n, py_compile, dry-run, wave order)
-├── .github/workflows/
-│   └── ci.yml             # Runs ./test on push to main and pull requests
-├── lib/                   # Modular Bash libraries sourced by update (bash -n checked first)
-│   ├── logging.sh         # Colors, step counters, RPM lock, log init, TTY guard, passwordless sudo
-│   ├── process.sh         # Process detection, ancestor guard, safe_stop_app, restart_app
-│   ├── apps.sh            # fast_download, sync_tar_app, safe_git_repo_update, _update_or_install_go_tool
-│   ├── selector.sh        # Recipe discovery, --app query matching, interactive fzf/numbered selector
-│   ├── runner.sh          # _run_single_recipe, output streaming, core bootstrap, parallel wave runner
-│   ├── restart.sh         # firmware_reboot_pending, maybe_auto_restart
-│   └── rpm-app.sh         # swap_rpm_app: minimal-downtime RPM install for running GUI apps
-├── helpers/               # Standalone helpers
-│   ├── android_canary.py  # Android Studio Canary metadata resolver
-│   ├── asar_icon.py       # Electron asar icon extractor
-│   └── sync_agent_configs.py # Canonical ~/.agents skill, rule, subagent & MCP syncer
-└── recipes.d/             # Isolated tool recipes by category (49 total)
-    ├── core/              # Baseline fleet tools (23 recipes)
-    ├── dnf/               # DNF upgrades, cleanups & KWin ABI rebuilds (4 recipes)
-    ├── flatpak/           # Flatpak applications & runtimes (2 recipes)
-    ├── snap/              # Snap packages & runtimes (1 recipe)
-    ├── firmware/          # Hardware firmware checks (1 recipe)
-    ├── ai/                # AI agents & LLM runtimes (4 recipes)
-    ├── dev/               # Developer SDKs & extensions (5 recipes)
-    ├── git/               # Parallel git framework & ~/projects sync (2 recipes)
-    ├── self/              # Self-update logic (1 recipe)
-    └── cleanup/           # Docker, Podman, caches & journal vacuum (6 recipes)
+├── cmd/update/main.go          # Thin CLI entrypoint (~210 lines)
+├── go.mod / go.sum             # Go module (golang.org/x/sys, golang.org/x/term)
+├── Makefile                    # build, install, test, vet, lint, verify, clean
+├── .github/workflows/ci.yml    # Go CI: gofmt, vet, test -race, build, dry-run smoke checks
+└── internal/
+    ├── cli/                    # Flag parsing (including update-all argv0, install, sync-agents) & usage
+    ├── env/                    # PATH/NVM enrichment, CleanColorEnv, passwordless sudo/polkit keepalive
+    ├── ui/                     # Thread-safe Logger, ANSI codes, log rotation (keep 10), TTYGuard (termios)
+    ├── lock/                   # In-process + flock(2) Manager (RPM lock & per-repo git locks)
+    ├── execx/                  # Command runner with dry-run, RPM auto-locking, line streaming, ExitCode
+    ├── proc/                   # Native /proc parser, PID matchers, ancestor guard, SafeStop, Restart
+    ├── netx/                   # FastDownload (aria2c -> net/http) & GitHub Releases (gh -> REST API)
+    ├── appswap/                # SyncTarApp (atomic staging/rollback) & SwapRPMApp (minimal-downtime RPM)
+    ├── gitsync/                # SafeRepoUpdate, locked FastForwardSync, Go SelfUpdatePreflight
+    ├── androidcanary/          # Pure Go Android Studio Canary HTML + updates.xml resolver
+    ├── asar/                   # Pure Go Electron app.asar icon.png extractor
+    ├── agentsync/              # Pure Go ~/.agents conflict cleanup, skills/rules/MCP sync, systemd watcher
+    ├── restart/                # fwupdmgr JSON pending-reboot check & cancellable --restart countdown
+    ├── install/                # Idempotent bootstrap (~/.local/bin symlinks, Syncthing 0.0.0.0:8384, watcher)
+    ├── recipe/                 # ModuleOrder, Recipe, SharedState, Selector (aliases/fzf/menu), OrderedStream Runner
+    └── recipes/                # All 49 isolated recipes + all.go canonical registry
+        ├── all.go
+        ├── core/               # 23 baseline fleet recipes
+        ├── dnf/                # 4 DNF & KWin InputActions ABI rebuild recipes
+        ├── flatpak/            # 2 Flatpak prune & rollback-safe update recipes
+        ├── snap/               # 1 Snap refresh recipe
+        ├── firmware/           # 1 LVFS / fwupdmgr check & install recipe
+        ├── ai/                 # 4 AI CLI & runtime recipes
+        ├── dev/                # 5 developer toolchain & agent-skills recipes
+        ├── git/                # 2 git docs (hermes-agent) & ~/projects sync recipes
+        ├── self/               # 1 self-update recipe
+        └── cleanup/            # 6 cleanup, TRIM, and reboot/plasmashell health recipes
 ```
 
 ### Design rules for agents
 
-1. Keep `update` thin. Put new shared orchestration helpers into focused modules under `lib/` rather than growing `update`.
-2. Every recipe in `recipes.d/` is validated with `bash -n` before sourcing, so a syntax error in one recipe is isolated.
-3. `TOTAL_STEPS` is computed dynamically by `_module_active_recipes`. Adding or removing a recipe requires no step-count arithmetic.
-4. `sync_tar_app` (in `lib/apps.sh`) stages builds in `.<name>.staging` and swaps only after download completes.
+1. Keep `cmd/update/main.go` thin. Shared orchestration helpers belong in focused `internal/*` packages.
+2. Each recipe lives in its own single-responsibility file under `internal/recipes/<category>/<name>.go` and is registered in `internal/recipes/all.go`.
+3. `TOTAL_STEPS` is computed dynamically by `recipe.ComputeTotalSteps`. Adding or removing a recipe requires no manual step arithmetic.
+4. Always honor `rc.Opts.DryRun` so `--dry-run` makes zero filesystem or system modifications.
+5. Pass `context.Context` to blocking calls, wrap errors with `%w`, avoid unjustified `_` discards, and keep `gofmt`, `go vet ./...`, `golangci-lint run`, and `go test -race ./...` green.
 
 ## Fleet tiering
 
-### Core fleet baseline (`recipes.d/core/`, 23 recipes)
+### Core fleet baseline (`internal/recipes/core/`, 23 recipes)
 
-| Component | Recipe file | Install / update method |
+| Component | File | Install / update method |
 |---|---|---|
-| C/C++ Build Tools & Downloaders | `01-c-build-tools.sh` | `gcc, gcc-c++, make, ccache, pkgconf-pkg-config, aria2, zstd` via DNF |
-| Python 3 & pip | `02-python-pip.sh` | `python3-pip` via DNF then `pip install --upgrade pip` |
-| Astral uv | `03-astral-uv.sh` | Astral installer then `uv self update` |
-| Node.js LTS | `04-node-lts.sh` | `nvm install --lts` (or DNF fallback) |
-| NPM Global Prefix | `05-npm-global.sh` | Prefix `$HOME/.npm-global` then `npm update -g` |
-| Python CLI Suite | `06-python-cli-suite.sh` | `uv tool install --force` then `uv tool upgrade --all` |
-| Micro Editor | `07-micro-editor.sh` | DNF or binary then `micro -plugin update` |
-| GitHub CLI (gh) | `08-github-cli.sh` | DNF then `gh extension upgrade --all` |
-| Rust (rustup) | `09-rust-toolchain.sh` | `rustup update` plus `cargo-tauri` check & build |
-| Bun Runtime | `10-bun-runtime.sh` | Bun installer then `bun upgrade` |
-| Go & Tooling | `11-golang-tooling.sh` | `golang` plus `gopls`, `dlv`, `goplay` (`GOTOOLCHAIN=auto`) |
-| Docker Engine & Compose | `12-docker-engine.sh` | Docker CE repo and systemd service |
-| Android CLI & SDK | `13-android-sdk.sh` | Google commandlinetools then `android update` |
-| Android Studio Preview | `14-android-studio-canary.sh` | Google Canary XML & CDN via `sync_tar_app` |
-| Antigravity Desktop | `15-antigravity-desktop.sh` | Cloud Run Manifest via `sync_tar_app` |
-| Agy CLI | `17-agy-cli.sh` | `npm install -g @google/agy` then `agy update` |
-| Herdr CLI | `18-herdr-cli.sh` | Herdr installer then `herdr update --handoff` |
-| Syncthing | `19-syncthing.sh` | DNF + systemd user service + GUI on `0.0.0.0:8384` |
-| AppImage Manager | `20-app-manager.sh` | `app-manager --update-all` |
-| RustDesk | `21-rustdesk.sh` | GitHub Releases RPM (`rustdesk/rustdesk`) via `swap_rpm_app` |
-| OpenLogi | `22-openlogi.sh` | GitHub Releases RPM (`AprilNEA/OpenLogi`) via `swap_rpm_app` |
-| Bambu Studio | `23-bambu-studio.sh` | GitHub Releases AppImage (`bambulab/BambuStudio`, tracks betas & stable, prefers Fedora/Ubuntu 24.04) via AppManager |
-| Hostlink | `24-hostlink.sh` | Local repo (`~/projects/hostlink`): rebuilds `hostlink-linux` desktop client and/or `hostlink.service` server daemon when installed |
+| C/C++ Build Tools & Downloaders | `c_build_tools.go` | `gcc, gcc-c++, make, ccache, pkgconf-pkg-config, aria2, zstd` via DNF |
+| Python 3 & pip | `python_pip.go` | `python3-pip` via DNF then `pip install --user --upgrade pip` |
+| Astral uv | `astral_uv.go` | Astral installer then `uv self update` + `uv python upgrade` |
+| Node.js LTS | `node_lts.go` | `nvm install --lts` + `env.RefreshNVMPath()` (or DNF fallback) |
+| NPM Global Prefix | `npm_global.go` | Prefix `$HOME/.npm-global`, baseline packages, `npm update -g` & `pnpm update -g` |
+| Python CLI Suite | `python_cli_suite.go` | `uv tool upgrade --all`, `uv tool install --force`, user libs via `pip` |
+| Micro Editor | `micro_editor.go` | DNF or installer then `micro -plugin update` |
+| GitHub CLI (gh) | `github_cli.go` | DNF then `gh extension upgrade --all` |
+| Rust (rustup) | `rust_toolchain.go` | `rustup update` + `tauri-cli` check via crates.io API |
+| Bun Runtime | `bun_runtime.go` | Bun installer then `bun upgrade` |
+| Go & Tooling | `golang_tooling.go` | `golang` + concurrent `gopls`, `dlv`, `goplay` via `debug/buildinfo` & `proxy.golang.org` |
+| Docker Engine & Compose | `docker_engine.go` | Docker CE repo and systemd service |
+| Android CLI & SDK | `android_sdk.go` | Google commandlinetools then `android update` |
+| Android Studio Preview | `android_studio_canary.go` | `internal/androidcanary` + `appswap.SyncTarApp` |
+| Antigravity Desktop | `antigravity_desktop.go` | Cloud Run manifest + `internal/asar` + `appswap.SyncTarApp` |
+| Agy CLI | `agy_cli.go` | `npm install -g @google/agy` then `agy update` |
+| Herdr CLI | `herdr_cli.go` | Herdr installer then `herdr update --handoff` (when forced while active) |
+| Syncthing | `syncthing.go` | DNF + `0.0.0.0:8384` + firewalld + systemd user service |
+| AppImage Manager | `app_manager.go` | `app-manager --update-all` |
+| RustDesk | `rustdesk.go` | GitHub Releases RPM (`rustdesk/rustdesk`) via `appswap.SwapRPMApp` |
+| OpenLogi | `openlogi.go` | GitHub Releases RPM (`AprilNEA/OpenLogi`) via `appswap.SwapRPMApp` + `openlogi-agent.service` |
+| Bambu Studio | `bambu_studio.go` | GitHub Releases AppImage (`bambulab/BambuStudio`, beta & stable, fedora/ubu24) via AppManager |
+| Hostlink | `hostlink.go` | Shared git flock, `~/projects/hostlink` SHA stamps, GTK4 client & `hostlink.service` daemon |
 
 ### Dynamic installed-only modules
 
-- **OS Packages (`recipes.d/dnf/`):** `01-upgrade.sh`, `02-autoremove.sh`, `03-clean.sh`, `04-inputactions.sh`.
-- **Flatpaks (`recipes.d/flatpak/`):** `01-prune-unused.sh`, `02-update.sh`.
-- **Snap (`recipes.d/snap/`):** `01-snap-refresh.sh`.
-- **Firmware (`recipes.d/firmware/`):** `01-firmware.sh` (check-only unless `--firmware` or `--restart`).
-- **AI Runtimes (`recipes.d/ai/`):** `01-claude-code.sh`, `02-lm-studio.sh`, `03-ollama-models.sh`, `04-nvbroadcast.sh`.
-- **Dev Toolchains (`recipes.d/dev/`):** `01-sdkman.sh`, `02-gcloud-sdk.sh`, `03-vscode-extensions.sh`, `04-agent-skills.sh`, `05-distrobox.sh`.
-- **Git Repositories (`recipes.d/git/`):** `01-git-docs.sh` (syncs `~/.hermes/hermes-agent`), `02-projects-sync.sh` (fetches & pulls clean git repos in `~/projects` with upstream tracking, up to 6 concurrent).
-- **Self-Update (`recipes.d/self/`):** `01-self-update.sh`.
-- **System Cleanup (`recipes.d/cleanup/`):** `01-docker-prune.sh`, `02-caches.sh`, `03-journal-vacuum.sh`, `04-ssd-trim.sh`, `05-podman-prune.sh`, `06-reboot-check.sh`.
+- **OS Packages (`internal/recipes/dnf/`):** `upgrade.go`, `autoremove.go`, `clean.go`, `inputactions.go`.
+- **Flatpaks (`internal/recipes/flatpak/`):** `prune_unused.go`, `update.go`.
+- **Snap (`internal/recipes/snap/`):** `refresh.go`.
+- **Firmware (`internal/recipes/firmware/`):** `lvfs.go` (check-only unless `--firmware` or `--restart`).
+- **AI Runtimes (`internal/recipes/ai/`):** `claude_code.go`, `lm_studio.go`, `ollama_models.go`, `nvbroadcast.go`.
+- **Dev Toolchains (`internal/recipes/dev/`):** `sdkman.go`, `gcloud_sdk.go`, `vscode_extensions.go`, `agent_skills.go`, `distrobox.go`.
+- **Git Repositories (`internal/recipes/git/`):** `docs.go` (`~/.hermes/hermes-agent`), `projects_sync.go` (max 6 concurrent).
+- **Self-Update (`internal/recipes/self/`):** `self_update.go`.
+- **System Cleanup (`internal/recipes/cleanup/`):** `docker_prune.go`, `caches.go`, `journal_vacuum.go`, `ssd_trim.go`, `podman_prune.go`, `reboot_check.go`.
 
 ## Key operating rules
 
-1. **Active app protection.** By default, running apps (`Antigravity Desktop`, `Android Studio`, `Agy`, `Claude Code`, `Herdr`, `RustDesk`, `OpenLogi`, `Bambu Studio`, `Hostlink`, `NV Broadcast`) are skipped so active sessions are not interrupted. `--force` downloads and stages updates first, closes only for the swap (checking `_is_ancestor_process` so the script never kills its own parent IDE/terminal), and relaunches.
-2. **Targeted updates.** `update --app` opens an interactive menu; `update --app <name>` force-updates one recipe; `update --force=<name>` runs the suite while only restarting `<name>`.
-3. **Auto-restart (`--restart` / `-r`).** Implies `--force` and `--firmware`; reuses `REBOOT_CHECK_RC` or runs `dnf needs-restarting -r` and `firmware_reboot_pending`.
-4. **Syncthing non-interference.** Never modify Syncthing config or `.stignore` from update recipes. Skip `git pull --rebase` if `git status --porcelain` is non-empty.
-5. **Mandatory verification.** Always run `./test` after modifying `update`, `lib/*.sh`, `helpers/*.py`, or `recipes.d/*/*.sh`.
+1. **Active app protection.** Running apps (`Antigravity Desktop`, `Android Studio`, `Agy`, `Claude Code`, `Herdr`, `RustDesk`, `OpenLogi`, `Bambu Studio`, `Hostlink`, `NV Broadcast`, `VS Code`) are skipped by default. `--force` stages downloads first, checks `proc.IsAncestor` before shutting down, swaps, and relaunches.
+2. **Targeted updates.** `update --app` opens an interactive menu (`fzf` or numbered prompt); `update --app <name>` force-updates matching recipe(s); `update --force=<name>` runs the full suite while only force-restarting `<name>`.
+3. **Auto-restart (`--restart` / `-r`).** Implies `--force` and `--firmware`; reuses `State.RebootCheckRC` or runs `dnf needs-restarting -q -r` plus `restart.FirmwareRebootPending`, with a cancellable raw-TTY countdown (`UPDATE_RESTART_DELAY`, default 30s).
+4. **Syncthing non-interference.** Never modify Syncthing `.stignore` or pull dirty git trees.
+5. **CLI subcommands.** `update install` bootstraps symlinks, Syncthing, and the systemd watcher; `update sync-agents [--install-watcher]` runs in-process agent config syncing.
+6. **Mandatory verification.** Run `make verify` after every code change.
 
 ## Standard operating procedures
 
-- **Add or edit a recipe:** Create or edit `recipes.d/<category>/<nn>-<name>.sh`, call `step "<Category>: <Name>"`, then run `./test`.
-- **Provision a fresh node:** Clone `jaygz316/fedora-update` to `~/projects/update`, run `bash install.sh`, then run `update`.
-- **Run order:** `self_update_preflight` (fetches/pulls `fedora-update` on clean tree and re-`exec`s once with `FEDORA_UPDATE_REEXEC=1` before logging/running) then `run_core_bootstrap` (core `01` to `05` sequential) then `run_parallel_modules` (`core | dnf | flatpak | snap | firmware | ai | dev | git | self` in parallel, with RPM operations serialized by `with_rpm_lock` / `rpm_lock_acquire`) then `cleanup`.
+- **Build & install:** `make install` (builds `bin/update` and runs `./bin/update install`).
+- **Verify:** `make verify`.
+- **Provision a fresh node:** Clone `jaygz316/fedora-update` to `~/projects/update`, run `make install`, then run `update`.
+- **Run order:** `gitsync.SelfUpdatePreflight` (rebuilds & re-execs once with `FEDORA_UPDATE_REEXEC=1` if HEAD moves) -> core bootstrap (sequential) -> parallel module wave (`core | dnf | flatpak | snap | firmware | ai | dev | git | self`, RPM ops serialized by `lock.Manager`) -> `cleanup` (parallel except `reboot-check` last).
