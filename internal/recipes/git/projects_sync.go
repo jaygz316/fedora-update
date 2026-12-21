@@ -68,7 +68,7 @@ func ProjectsSync() recipe.Recipe {
 					defer wg.Done()
 					sem <- struct{}{}
 					defer func() { <-sem }()
-					results[idx] = gitsync.FastForwardSync(ctx, rc.Locks, rc.LogFilePath, repoPath)
+					results[idx] = gitsync.FastForwardSync(ctx, rc.Locks, rc.Log.LogWriter(), repoPath)
 				}(i, r)
 			}
 			wg.Wait()

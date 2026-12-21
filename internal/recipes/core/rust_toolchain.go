@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -13,9 +12,8 @@ import (
 	"github.com/jaygz316/fedora-update/internal/execx"
 	"github.com/jaygz316/fedora-update/internal/netx"
 	"github.com/jaygz316/fedora-update/internal/recipe"
+	"github.com/jaygz316/fedora-update/internal/recipes/util"
 )
-
-var reSemver = regexp.MustCompile(`[0-9]+\.[0-9]+\.[0-9]+`)
 
 type crateResp struct {
 	Crate struct {
@@ -44,7 +42,7 @@ func RustToolchain() recipe.Recipe {
 				}
 			}
 
-			if _, ok := execx.LookPath("rustup"); ok || fileExists(rustupBin) {
+			if _, ok := execx.LookPath("rustup"); ok || util.FileExists(rustupBin) {
 				env.PrependPATH(filepath.Join(rc.HomeDir, ".cargo", "bin"))
 				if rc.Opts.DryRun {
 					rc.Log.DryRun("Would run: rustup update")
@@ -58,9 +56,9 @@ func RustToolchain() recipe.Recipe {
 				}
 
 				tauriBin := filepath.Join(rc.HomeDir, ".cargo", "bin", "cargo-tauri")
-				if fileExists(tauriBin) {
+				if util.FileExists(tauriBin) {
 					verOut, _ := rc.Exec.Output(ctx, "cargo", "tauri", "--version")
-					current := reSemver.FindString(string(verOut))
+					current := util.SemverRe.FindString(string(verOut))
 					latest := ""
 					if body, err := netx.HTTPGetBytes(ctx, "https://crates.io/api/v1/crates/tauri-cli", 5*time.Second, map[string]string{"User-Agent": "fedora-update"}); err == nil {
 						var cr crateResp
@@ -86,9 +84,4 @@ func RustToolchain() recipe.Recipe {
 			return nil
 		},
 	}
-}
-
-func fileExists(p string) bool {
-	info, err := os.Stat(p)
-	return err == nil && !info.IsDir()
 }

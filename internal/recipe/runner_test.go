@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -64,6 +65,76 @@ func TestRunnerDeterministicStepOrdering(t *testing.T) {
 		wantTotal := fmt.Sprintf("%d", len(recs))
 		if m[1] != wantStep || m[2] != wantTotal {
 			t.Fatalf("step %d got [%s/%s], want [%s/%s]", i, m[1], m[2], wantStep, wantTotal)
+		}
+	}
+}
+
+func TestRunnerBootstrapConcurrencyAndAfterGating(t *testing.T) {
+	var b1Done atomic.Bool
+	var b2RanWhileB1Running atomic.Bool
+	var depSawB1Done atomic.Bool
+	var b1Started = make(chan struct{})
+
+	recs := []Recipe{
+		{
+			Module: "core", Slug: "b1", Title: "b1", Bootstrap: true,
+			Run: func(ctx context.Context, rc *Context) error {
+				rc.Log.Step("b1")
+				close(b1Started)
+				time.Sleep(40 * time.Millisecond)
+				b1Done.Store(true)
+				return nil
+			},
+		},
+		{
+			Module: "core", Slug: "b2", Title: "b2", Bootstrap: true,
+			Run: func(ctx context.Context, rc *Context) error {
+				rc.Log.Step("b2")
+				<-b1Started
+				if !b1Done.Load() {
+					b2RanWhileB1Running.Store(true)
+				}
+				return nil
+			},
+		},
+		{
+			Module: "core", Slug: "dep", Title: "dep", Bootstrap: true, After: "b1",
+			Run: func(ctx context.Context, rc *Context) error {
+				rc.Log.Step("dep")
+				depSawB1Done.Store(b1Done.Load())
+				return nil
+			},
+		},
+	}
+
+	var termBuf, logBuf bytes.Buffer
+	rn := &Runner{
+		Recipes: recs,
+		Opts:    cli.Options{},
+		Log:     ui.NewLogger(&termBuf, &logBuf),
+		TermW:   &termBuf,
+		LogW:    &logBuf,
+		Locks:   lock.NewManager(),
+		State:   NewSharedState(false),
+	}
+
+	rn.RunAll(context.Background())
+
+	if !b2RanWhileB1Running.Load() {
+		t.Error("expected independent bootstrap recipe b2 to run concurrently with b1")
+	}
+	if !depSawB1Done.Load() {
+		t.Error("expected dependent bootstrap recipe dep to run strictly after b1 completed")
+	}
+
+	re := regexp.MustCompile(`\[\+\] \[(\d+)/(\d+)\]`)
+	matches := re.FindAllStringSubmatch(termBuf.String(), -1)
+	if len(matches) != 3 {
+		t.Fatalf("got %d steps, want 3:\n%s", len(matches), termBuf.String())
+	}
+	for i, m := range matches {
+		if m[1] != fmt.Sprintf("%d", i+1) || m[2] != "3" {
+			t.Fatalf("step %d got [%s/%s], want [%d/3]", i, m[1], m[2], i+1)
 		}
 	}
 }

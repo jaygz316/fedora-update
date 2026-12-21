@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/jaygz316/fedora-update/internal/netx"
 )
 
 // Metadata holds the resolved Android Studio Canary release info.
@@ -56,7 +58,7 @@ func DefaultConfig() Config {
 		UpdatesXML:  "https://dl.google.com/android/studio/patches/updates.xml",
 		CDNBaseURL:  "https://edgedl.me.gvt1.com/android/studio/ide-zips",
 		HTTPTimeout: 5 * time.Second,
-		Client:      http.DefaultClient,
+		Client:      netx.HTTPClient(),
 	}
 }
 

@@ -5,10 +5,25 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"sync"
 	"time"
 
 	"github.com/jaygz316/fedora-update/internal/env"
 )
+
+var (
+	ghLookOnce sync.Once
+	ghPath     string
+)
+
+func hasGH() bool {
+	ghLookOnce.Do(func() {
+		if p, err := exec.LookPath("gh"); err == nil {
+			ghPath = p
+		}
+	})
+	return ghPath != ""
+}
 
 // GitHubAsset represents a single release asset returned by GitHub or gh CLI.
 type GitHubAsset struct {
@@ -45,9 +60,9 @@ func (r GitHubRelease) Tag() string {
 // LatestGitHubRelease queries the latest release for repo (owner/name) via gh CLI first,
 // falling back to GitHub's REST API.
 func LatestGitHubRelease(ctx context.Context, repo string) (GitHubRelease, error) {
-	if _, err := exec.LookPath("gh"); err == nil {
+	if hasGH() {
 		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		cmd := exec.CommandContext(cctx, "gh", "release", "view", "-R", repo, "--json", "tagName,assets")
+		cmd := exec.CommandContext(cctx, ghPath, "release", "view", "-R", repo, "--json", "tagName,assets")
 		cmd.Env = env.CleanColorEnv()
 		out, err := cmd.Output()
 		cancel()
@@ -76,9 +91,9 @@ func LatestGitHubRelease(ctx context.Context, repo string) (GitHubRelease, error
 // ListGitHubReleases fetches up to perPage recent releases via gh api, falling back to REST API.
 func ListGitHubReleases(ctx context.Context, repo string, perPage int) ([]GitHubRelease, error) {
 	endpoint := fmt.Sprintf("repos/%s/releases?per_page=%d", repo, perPage)
-	if _, err := exec.LookPath("gh"); err == nil {
+	if hasGH() {
 		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		cmd := exec.CommandContext(cctx, "gh", "api", endpoint)
+		cmd := exec.CommandContext(cctx, ghPath, "api", endpoint)
 		cmd.Env = env.CleanColorEnv()
 		out, err := cmd.Output()
 		cancel()

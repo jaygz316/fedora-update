@@ -41,7 +41,7 @@ func TestFastForwardSync(t *testing.T) {
 	runGit(t, work, "push", "-u", "origin", "HEAD")
 
 	mgr := lock.NewManager()
-	res := FastForwardSync(context.Background(), mgr, "", work)
+	res := FastForwardSync(context.Background(), mgr, nil, work)
 	if res.Status != StatusUpToDate {
 		t.Fatalf("expected UP_TO_DATE, got %+v", res)
 	}
@@ -55,7 +55,7 @@ func TestFastForwardSync(t *testing.T) {
 	runGit(t, other, "commit", "-m", "second")
 	runGit(t, other, "push")
 
-	res = FastForwardSync(context.Background(), mgr, "", work)
+	res = FastForwardSync(context.Background(), mgr, nil, work)
 	if res.Status != StatusUpdated {
 		t.Fatalf("expected UPDATED, got %+v", res)
 	}
@@ -64,7 +64,7 @@ func TestFastForwardSync(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(work, "dirty.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res = FastForwardSync(context.Background(), mgr, "", work)
+	res = FastForwardSync(context.Background(), mgr, nil, work)
 	if res.Status != StatusSkipDirty {
 		t.Fatalf("expected SKIP_DIRTY, got %+v", res)
 	}

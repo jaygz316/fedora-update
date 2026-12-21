@@ -22,7 +22,7 @@ func BambuStudio() recipe.Recipe {
 		Module:       "core",
 		Slug:         "bambu-studio",
 		Title:        "Bambu Studio (Beta/Latest AppImage)",
-		RunningCheck: func() bool { return proc.IsRunning(proc.BambuStudioPIDs) },
+		RunningCheck: func(s proc.Snapshot) bool { return len(proc.BambuStudioPIDsFrom(s)) > 0 },
 		Run: func(ctx context.Context, rc *recipe.Context) error {
 			appPath := filepath.Join(rc.HomeDir, "Applications", "BambuStudio")
 			desktopFile := filepath.Join(rc.HomeDir, ".local", "share", "applications", "BambuStudio.desktop")
@@ -129,7 +129,7 @@ func BambuStudio() recipe.Recipe {
 			}
 			defer func() { _ = os.RemoveAll(tmpDir) }()
 			appimageFile := filepath.Join(tmpDir, assetName)
-			if err := netx.FastDownload(ctx, rc.LogFilePath, assetURL, appimageFile); err != nil {
+			if err := netx.FastDownload(ctx, rc.Log.LogWriter(), assetURL, appimageFile); err != nil {
 				rc.Log.Warn("Failed to download Bambu Studio AppImage from " + assetURL + "; continuing...")
 				return err
 			}

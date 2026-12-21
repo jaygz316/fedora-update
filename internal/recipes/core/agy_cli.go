@@ -14,7 +14,7 @@ func AgyCLI() recipe.Recipe {
 		Module:       "core",
 		Slug:         "agy-cli",
 		Title:        "Agy CLI",
-		RunningCheck: func() bool { return proc.IsRunning(func() []int { return proc.CLIPIDs("agy") }) },
+		RunningCheck: func(s proc.Snapshot) bool { return len(proc.CLIPIDsFrom(s, "agy")) > 0 },
 		Run: func(ctx context.Context, rc *recipe.Context) error {
 			rc.Log.Step("Core: Agy CLI")
 			if _, ok := execx.LookPath("agy"); !ok {

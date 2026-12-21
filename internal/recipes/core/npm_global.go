@@ -18,6 +18,7 @@ func NpmGlobal() recipe.Recipe {
 		Slug:      "npm-global",
 		Title:     "NPM Global Configuration & Tools",
 		Bootstrap: true,
+		After:     "node-lts",
 		Run: func(ctx context.Context, rc *recipe.Context) error {
 			if _, ok := execx.LookPath("npm"); !ok {
 				rc.Log.SkipStep("NPM Global", "npm not found")

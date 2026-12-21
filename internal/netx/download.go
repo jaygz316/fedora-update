@@ -1,4 +1,4 @@
-// Package netx provides accelerated downloads and GitHub release queries.
+// Package netx provides pooled HTTP requests, accelerated downloads, and GitHub release queries.
 package netx
 
 import (
@@ -12,9 +12,27 @@ import (
 	"time"
 )
 
+const defaultUserAgent = "fedora-update/1.0"
+
+var sharedClient = &http.Client{
+	Transport: &http.Transport{
+		MaxIdleConns:        64,
+		MaxIdleConnsPerHost: 16,
+		IdleConnTimeout:     90 * time.Second,
+	},
+}
+
+// HTTPClient returns the shared connection-pooled HTTP client.
+func HTTPClient() *http.Client {
+	return sharedClient
+}
+
 // FastDownload downloads url to dest using aria2c (16 connections) when available,
-// falling back to Go net/http streaming.
-func FastDownload(ctx context.Context, logFilePath, url, dest string) error {
+// falling back to pooled Go net/http streaming. Subprocess output goes to logW (or io.Discard if nil).
+func FastDownload(ctx context.Context, logW io.Writer, url, dest string) error {
+	if logW == nil {
+		logW = io.Discard
+	}
 	if _, err := exec.LookPath("aria2c"); err == nil {
 		cmd := exec.CommandContext(ctx, "aria2c",
 			"-x", "16", "-s", "16", "-k", "1M",
@@ -26,19 +44,9 @@ func FastDownload(ctx context.Context, logFilePath, url, dest string) error {
 			"-o", filepath.Base(dest),
 			url,
 		)
-		if logFilePath != "" {
-			if lf, err := os.OpenFile(logFilePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
-				cmd.Stdout = lf
-				cmd.Stderr = lf
-				err = cmd.Run()
-				_ = lf.Close()
-				if err == nil {
-					if info, serr := os.Stat(dest); serr == nil && info.Size() > 0 {
-						return nil
-					}
-				}
-			}
-		} else if err := cmd.Run(); err == nil {
+		cmd.Stdout = logW
+		cmd.Stderr = logW
+		if err := cmd.Run(); err == nil {
 			if info, serr := os.Stat(dest); serr == nil && info.Size() > 0 {
 				return nil
 			}
@@ -48,14 +56,16 @@ func FastDownload(ctx context.Context, logFilePath, url, dest string) error {
 	return HTTPDownload(ctx, url, dest)
 }
 
-// HTTPDownload streams url directly to dest using net/http.
+// HTTPDownload streams url directly to dest using the shared pooled HTTP client.
 func HTTPDownload(ctx context.Context, url, dest string) error {
-	client := &http.Client{Timeout: 30 * time.Minute}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(cctx, http.MethodGet, url, nil)
 	if err != nil {
 		return fmt.Errorf("build download request %s: %w", url, err)
 	}
-	resp, err := client.Do(req)
+	req.Header.Set("User-Agent", defaultUserAgent)
+	resp, err := sharedClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("download %s: %w", url, err)
 	}
@@ -81,7 +91,7 @@ func HTTPDownload(ctx context.Context, url, dest string) error {
 	return nil
 }
 
-// HTTPGetBytes fetches url with timeout and returns response body bytes on 2xx.
+// HTTPGetBytes fetches url with timeout using the shared pooled client and returns response body bytes on 2xx.
 func HTTPGetBytes(ctx context.Context, url string, timeout time.Duration, headers map[string]string) ([]byte, error) {
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -89,10 +99,11 @@ func HTTPGetBytes(ctx context.Context, url string, timeout time.Duration, header
 	if err != nil {
 		return nil, fmt.Errorf("build GET %s: %w", url, err)
 	}
+	req.Header.Set("User-Agent", defaultUserAgent)
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := sharedClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("GET %s: %w", url, err)
 	}

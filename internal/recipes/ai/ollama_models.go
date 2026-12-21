@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -14,10 +13,9 @@ import (
 	"github.com/jaygz316/fedora-update/internal/execx"
 	"github.com/jaygz316/fedora-update/internal/netx"
 	"github.com/jaygz316/fedora-update/internal/recipe"
+	"github.com/jaygz316/fedora-update/internal/recipes/util"
 	"github.com/jaygz316/fedora-update/internal/ui"
 )
-
-var reSemver = regexp.MustCompile(`[0-9]+\.[0-9]+\.[0-9]+`)
 
 // OllamaModels upgrades the Ollama binary and pulls installed models concurrently (max 4 workers).
 func OllamaModels() recipe.Recipe {
@@ -35,7 +33,7 @@ func OllamaModels() recipe.Recipe {
 			stepStart := rc.Log.StepStart()
 
 			cvOut, _ := rc.Exec.CombinedOutput(ctx, "ollama", "--version")
-			cv := reSemver.FindString(string(cvOut))
+			cv := util.SemverRe.FindString(string(cvOut))
 			cvDisp := cv
 			if cvDisp == "" {
 				cvDisp = "unknown"
@@ -45,7 +43,7 @@ func OllamaModels() recipe.Recipe {
 			lv := ""
 			if !rc.Opts.DryRun {
 				if rel, err := netx.LatestGitHubRelease(ctx, "ollama/ollama"); err == nil {
-					lv = reSemver.FindString(rel.Tag())
+					lv = util.SemverRe.FindString(rel.Tag())
 				}
 			}
 
@@ -73,7 +71,7 @@ func OllamaModels() recipe.Recipe {
 							archive := filepath.Join(tmpDir, "ollama-linux-"+olArch+".tar.zst")
 							rc.Log.Action("Downloading ollama-linux-" + olArch + ".tar.zst (" + lv + ")...")
 							dlURL := "https://ollama.com/download/ollama-linux-" + olArch + ".tar.zst"
-							if netx.FastDownload(ctx, rc.LogFilePath, dlURL, archive) == nil {
+							if netx.FastDownload(ctx, rc.Log.LogWriter(), dlURL, archive) == nil {
 								rc.Log.Action("Extracting Ollama " + lv + " to " + prefix + "...")
 								_ = rc.Exec.RunSilentLog(ctx, "sudo", "rm", "-rf", filepath.Join(prefix, "lib", "ollama"))
 								_ = rc.Exec.RunSilentLog(ctx, "sudo", "install", "-o0", "-g0", "-m755", "-d", filepath.Join(prefix, "bin"), filepath.Join(prefix, "lib", "ollama"))

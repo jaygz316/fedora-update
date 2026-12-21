@@ -13,6 +13,7 @@ import (
 	"github.com/jaygz316/fedora-update/internal/netx"
 	"github.com/jaygz316/fedora-update/internal/proc"
 	"github.com/jaygz316/fedora-update/internal/recipe"
+	"github.com/jaygz316/fedora-update/internal/recipes/util"
 )
 
 var (
@@ -26,7 +27,7 @@ func AntigravityDesktop() recipe.Recipe {
 		Module:       "core",
 		Slug:         "antigravity-desktop",
 		Title:        "Google Antigravity Desktop",
-		RunningCheck: func() bool { return proc.IsRunning(proc.AntigravityDesktopPIDs) },
+		RunningCheck: func(s proc.Snapshot) bool { return len(proc.AntigravityDesktopPIDsFrom(s)) > 0 },
 		Run: func(ctx context.Context, rc *recipe.Context) error {
 			rc.Log.Step("Core: Google Antigravity Desktop")
 			agDir := filepath.Join(rc.HomeDir, ".local", "opt", "antigravity")
@@ -53,10 +54,10 @@ func AntigravityDesktop() recipe.Recipe {
 				binPath := desktopBin()
 				iconPath := filepath.Join(agDir, "icon.png")
 				asarPath := filepath.Join(agDir, "resources", "app.asar")
-				if fileExists(asarPath) && !fileExists(iconPath) {
+				if util.FileExists(asarPath) && !util.FileExists(iconPath) {
 					_ = asar.ExtractIcon(asarPath, iconPath)
 				}
-				if fileExists(iconPath) {
+				if util.FileExists(iconPath) {
 					hicolorDir := filepath.Join(rc.HomeDir, ".local", "share", "icons", "hicolor", "512x512", "apps")
 					_ = os.MkdirAll(hicolorDir, 0o755)
 					if b, err := os.ReadFile(iconPath); err == nil {
@@ -109,7 +110,7 @@ func AntigravityDesktop() recipe.Recipe {
 				return nil
 			}
 			manifest := string(body)
-			currentVer := readTrimmed(filepath.Join(agDir, ".version"))
+			currentVer := util.ReadTrimmed(filepath.Join(agDir, ".version"))
 			vm := reAGVersion.FindStringSubmatch(manifest)
 			if vm == nil {
 				return nil

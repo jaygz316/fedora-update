@@ -37,7 +37,7 @@ func AndroidSDK() recipe.Recipe {
 				defer func() { _ = os.RemoveAll(tmpDir) }()
 				zipPath := filepath.Join(tmpDir, "cmdline.zip")
 				const url = "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
-				if err := netx.FastDownload(ctx, rc.LogFilePath, url, zipPath); err != nil {
+				if err := netx.FastDownload(ctx, rc.Log.LogWriter(), url, zipPath); err != nil {
 					rc.Log.Warn("Failed to download Android commandlinetools.")
 					return nil
 				}

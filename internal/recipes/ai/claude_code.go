@@ -16,7 +16,7 @@ func ClaudeCode() recipe.Recipe {
 		Module:       "ai",
 		Slug:         "claude-code",
 		Title:        "Claude Code CLI",
-		RunningCheck: func() bool { return proc.IsRunning(func() []int { return proc.CLIPIDs("claude") }) },
+		RunningCheck: func(s proc.Snapshot) bool { return len(proc.CLIPIDsFrom(s, "claude")) > 0 },
 		Run: func(ctx context.Context, rc *recipe.Context) error {
 			binPath, ok := execx.LookPath("claude")
 			if !ok {

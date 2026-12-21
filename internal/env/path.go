@@ -2,12 +2,9 @@
 package env
 
 import (
-	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 // EnrichPATH prepends standard user toolchain directories and active NVM bin paths to PATH,
@@ -77,8 +74,8 @@ func PrependPATH(dir string) {
 	}
 }
 
-// RefreshNVMPath resolves the active nvm Node binary directory via a short bash subshell
-// and prepends it to PATH so Go subprocesses invoke the current nvm LTS node/npm.
+// RefreshNVMPath resolves the active nvm Node binary directory purely in Go
+// and prepends it to PATH without spawning bash.
 func RefreshNVMPath() {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -88,22 +85,11 @@ func RefreshNVMPath() {
 	if nvmDir == "" {
 		nvmDir = filepath.Join(home, ".nvm")
 	}
-	nvmSh := filepath.Join(nvmDir, "nvm.sh")
-	info, err := os.Stat(nvmSh)
-	if err != nil || info.Size() == 0 {
+	if info, err := os.Stat(filepath.Join(nvmDir, "nvm.sh")); err != nil || info.Size() == 0 {
 		return
 	}
 	_ = os.Setenv("NVM_DIR", nvmDir)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "bash", "-c", `source "$NVM_DIR/nvm.sh" >/dev/null 2>&1 && dirname "$(command -v node)"`)
-	out, err := cmd.Output()
-	if err != nil {
-		return
-	}
-	nodeBin := strings.TrimSpace(string(out))
-	if nodeBin != "" {
+	if nodeBin, _ := ResolveNVMNodeBin(nvmDir); nodeBin != "" {
 		PrependPATH(nodeBin)
 	}
 }

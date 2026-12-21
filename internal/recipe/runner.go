@@ -16,11 +16,11 @@ import (
 )
 
 // OrderedStream captures a concurrent worker's output and allows the coordinator
-// to drain bytes to the terminal in real time without interleaving across jobs.
+// to drain bytes to the terminal in real time without interleaving or retaining consumed memory.
 type OrderedStream struct {
 	mu     sync.Mutex
 	cond   *sync.Cond
-	buf    bytes.Buffer
+	buf    []byte
 	closed bool
 }
 
@@ -33,10 +33,10 @@ func NewOrderedStream() *OrderedStream {
 
 func (s *OrderedStream) Write(p []byte) (int, error) {
 	s.mu.Lock()
-	n, err := s.buf.Write(p)
+	s.buf = append(s.buf, p...)
 	s.cond.Broadcast()
 	s.mu.Unlock()
-	return n, err
+	return len(p), nil
 }
 
 // Close marks the stream finished and wakes any waiting reader.
@@ -47,20 +47,19 @@ func (s *OrderedStream) Close() {
 	s.mu.Unlock()
 }
 
-// DrainTo writes all buffered and future bytes to dst until Close is called.
+// DrainTo writes all buffered and future bytes to dst until Close is called,
+// swapping buffers so consumed bytes are immediately reused instead of retained.
 func (s *OrderedStream) DrainTo(dst io.Writer) {
-	off := 0
+	var scratch []byte
 	for {
 		s.mu.Lock()
-		for s.buf.Len() == off && !s.closed {
+		for len(s.buf) == 0 && !s.closed {
 			s.cond.Wait()
 		}
-		if s.buf.Len() > off {
-			chunk := make([]byte, s.buf.Len()-off)
-			copy(chunk, s.buf.Bytes()[off:])
-			off = s.buf.Len()
+		if len(s.buf) > 0 {
+			scratch, s.buf = s.buf, scratch[:0]
 			s.mu.Unlock()
-			_, _ = dst.Write(chunk)
+			_, _ = dst.Write(scratch)
 			continue
 		}
 		if s.closed {
@@ -146,7 +145,7 @@ func (rn *Runner) RunAll(ctx context.Context) []ModuleDuration {
 	stepCursor := 0
 	sequential := os.Getenv("UPDATE_SEQUENTIAL") == "1"
 
-	// 1. Core Bootstrap (sequential)
+	// 1. Core Bootstrap (concurrent with optional After dependency gating)
 	var boot []Recipe
 	for _, r := range ActiveRecipes(rn.Recipes, "core", rn.Opts, rn.Selected, true) {
 		if r.Bootstrap {
@@ -155,11 +154,8 @@ func (rn *Runner) RunAll(ctx context.Context) []ModuleDuration {
 	}
 	if len(boot) > 0 {
 		t0 := time.Now()
-		for _, r := range boot {
-			stepCursor++
-			child := rn.Log.NewChild(rn.TermW, rn.LogW, stepCursor-1, totalSteps)
-			rn.runSingle(ctx, r, child)
-		}
+		rn.runBatch(ctx, boot, stepCursor, totalSteps, rn.TermW, rn.LogW, sequential)
+		stepCursor += len(boot)
 		elapsed := time.Since(t0)
 		durations = append(durations, ModuleDuration{Key: "core-bootstrap", Label: "Core Bootstrap", Duration: elapsed})
 		rn.Log.Printf("  %s[core bootstrap time: %s]%s\n", ui.Cyan, ui.FormatDuration(elapsed), ui.Reset)
@@ -246,9 +242,7 @@ func (rn *Runner) runModule(ctx context.Context, modKey string, recs []Recipe, s
 		}
 		rn.runBatch(ctx, par, stepStart, totalSteps, termW, logW, sequential)
 		for i, r := range last {
-			child := ui.NewLogger(termW, logW)
-			child.SetTotalSteps(totalSteps)
-			child = child.NewChild(termW, logW, stepStart+len(par)+i, totalSteps)
+			child := modLog.NewChild(termW, logW, stepStart+len(par)+i, totalSteps)
 			rn.runSingle(ctx, r, child)
 		}
 	default:
@@ -281,19 +275,38 @@ func (rn *Runner) runBatch(ctx context.Context, recs []Recipe, stepStart, totalS
 		done       chan struct{}
 	}
 	jobs := make([]*job, len(recs))
+	doneBySlug := make(map[string]chan struct{}, len(recs))
 	for i, r := range recs {
 		j := &job{
 			termStream: NewOrderedStream(),
 			done:       make(chan struct{}),
 		}
 		jobs[i] = j
+		doneBySlug[r.Slug] = j.done
+	}
+
+	for i, r := range recs {
+		j := jobs[i]
 		assigned := stepStart + i
-		go func(r Recipe, j *job, assigned int) {
+		var waitCh <-chan struct{}
+		if r.After != "" && r.After != r.Slug {
+			if dep, ok := doneBySlug[r.After]; ok {
+				waitCh = dep
+			}
+		}
+		go func(r Recipe, j *job, assigned int, waitCh <-chan struct{}) {
 			defer close(j.done)
 			defer j.termStream.Close()
+			if waitCh != nil {
+				select {
+				case <-waitCh:
+				case <-ctx.Done():
+					return
+				}
+			}
 			child := rn.Log.NewChild(j.termStream, &j.fullBuf, assigned, totalSteps)
 			rn.runSingle(ctx, r, child)
-		}(r, j, assigned)
+		}(r, j, assigned, waitCh)
 	}
 
 	for _, j := range jobs {
