@@ -2,6 +2,7 @@ package dev
 
 import (
 	"context"
+	"os"
 
 	"github.com/jaygz316/fedora-update/internal/execx"
 	"github.com/jaygz316/fedora-update/internal/proc"
@@ -31,7 +32,7 @@ func VSCodeExtensions() recipe.Recipe {
 				rc.Log.Info("[DRY-RUN] Would update Visual Studio Code extensions (VS Code stays open)...")
 				return nil
 			}
-			if err := rc.Exec.RunSilentLog(ctx, "code", "--update-extensions", "--force"); err != nil {
+			if err := rc.Exec.RunSilentLogInDir(ctx, "", append(os.Environ(), "NODE_NO_WARNINGS=1"), "code", "--update-extensions", "--force"); err != nil {
 				rc.Log.Warn("VS Code extension update had issues, continuing...")
 			}
 			rc.Log.Ok("VS Code extensions updated.")

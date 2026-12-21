@@ -30,7 +30,7 @@ fedora-update/
     ├── gitsync/                # SafeRepoUpdate, locked FastForwardSync (fetch + merge/rebase, no double fetch), Go SelfUpdatePreflight
     ├── androidcanary/          # Pure Go Android Studio Canary HTML + updates.xml resolver (pooled client)
     ├── asar/                   # Pure Go Electron app.asar icon.png extractor
-    ├── agentsync/              # Pure Go ~/.agents conflict cleanup, skills/rules/MCP sync, systemd watcher
+    ├── agentsync/              # Pure Go ~/.agents conflict cleanup (prunes heavy/ignored dirs), skills/rules/MCP sync, idempotent systemd watcher
     ├── restart/                # fwupdmgr JSON pending-reboot check, interactive [y/N] reboot prompt & --restart countdown
     ├── install/                # Idempotent bootstrap (~/.local/bin symlinks, Syncthing 0.0.0.0:8384, watcher)
     ├── recipe/                 # ModuleOrder, Recipe (After gating, Snapshot check), Selector, Observer, overlapping OrderedStream Runner
@@ -64,11 +64,11 @@ fedora-update/
 | Component | File | Install / update method |
 |---|---|---|
 | C/C++ Build Tools & Downloaders | `c_build_tools.go` | `gcc, gcc-c++, make, ccache, pkgconf-pkg-config, aria2, zstd` via DNF |
-| Python 3 & pip | `python_pip.go` | `python3-pip` via DNF then `pip install --user --upgrade pip` |
+| Python 3 & pip | `python_pip.go` + `pypi.go` | `python3-pip` via DNF; PyPI JSON version pre-check before `pip install --user --upgrade pip` |
 | Astral uv | `astral_uv.go` | Astral installer then `uv self update` + `uv python upgrade` |
 | Node.js LTS | `node_lts.go` | `nvm install --lts` + `env.RefreshNVMPath()` (or DNF fallback) |
-| NPM Global Prefix | `npm_global.go` | Prefix `$HOME/.npm-global`, baseline packages, `npm update -g` & `pnpm update -g` |
-| Python CLI Suite | `python_cli_suite.go` | `uv tool upgrade --all`, `uv tool install --force`, user libs via `pip` |
+| NPM Global Prefix | `npm_global.go` | Fast `~/.npmrc` prefix check, `$HOME/.npm-global`, concurrent `npm outdated`/`update -g` & `pnpm update -g` (only when `$PNPM_HOME/global` exists) |
+| Python CLI Suite | `python_cli_suite.go` + `pypi.go` | `uv tool upgrade --all`, `uv tool install --force`, user libs via `pip` (skipped when matching PyPI) |
 | Micro Editor | `micro_editor.go` | DNF or installer then `micro -plugin update` |
 | GitHub CLI (gh) | `github_cli.go` | DNF then `gh extension upgrade --all` |
 | Rust (rustup) | `rust_toolchain.go` | `rustup update` + `tauri-cli` check via crates.io API |
@@ -80,8 +80,8 @@ fedora-update/
 | Antigravity Desktop | `antigravity_desktop.go` | Cloud Run manifest + `internal/asar` + `appswap.SyncTarApp` |
 | Agy CLI | `agy_cli.go` | `npm install -g @google/agy` then `agy update` |
 | Herdr CLI | `herdr_cli.go` | Herdr installer then `herdr update --handoff` (when forced while active) |
-| Syncthing | `syncthing.go` | DNF + `0.0.0.0:8384` + firewalld + systemd user service |
-| AppImage Manager | `app_manager.go` | `app-manager --update-all` |
+| Syncthing | `syncthing.go` | DNF + `0.0.0.0:8384` + idempotent `firewalld` queries (runtime + permanent, no `--reload`) + systemd user service |
+| AppImage Manager | `app_manager.go` | `app-manager --update-all` with 1x transient DNS/network retry and warning-only status on failure |
 | RustDesk | `rustdesk.go` | GitHub Releases RPM (`rustdesk/rustdesk`) via `appswap.SwapRPMApp` |
 | OpenLogi | `openlogi.go` | GitHub Releases RPM (`AprilNEA/OpenLogi`) via `appswap.SwapRPMApp` + `openlogi-agent.service` |
 | Bambu Studio | `bambu_studio.go` | GitHub Releases AppImage (`bambulab/BambuStudio`, beta & stable, fedora/ubu24) via AppManager |
@@ -89,7 +89,7 @@ fedora-update/
 
 ### Dynamic installed-only modules
 
-- **OS Packages (`internal/recipes/dnf/`):** `upgrade.go`, `autoremove.go`, `clean.go`, `inputactions.go` (auto-installs missing Fedora build deps before rebuilding).
+- **OS Packages (`internal/recipes/dnf/`):** `upgrade.go`, `autoremove.go` (`After: "upgrade"`), `clean.go` (`After: "autoremove"`, skipped when unchanged & no cached RPMs), `inputactions.go` (`After: "upgrade"`, overlaps `autoremove`+`clean`, skips redundant `kwriteconfig6`, auto-installs missing Fedora build deps before rebuilding).
 - **Flatpaks (`internal/recipes/flatpak/`):** `prune_unused.go`, `update.go` (12 parallel info/remote-info workers, 15s remote timeout).
 - **Snap (`internal/recipes/snap/`):** `refresh.go`.
 - **Firmware (`internal/recipes/firmware/`):** `lvfs.go` (check-only unless `--firmware` or `--restart`).

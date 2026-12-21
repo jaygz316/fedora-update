@@ -51,6 +51,8 @@ WantedBy=default.target
 
 	if sChanged || pChanged {
 		_ = exec.CommandContext(ctx, "systemctl", "--user", "daemon-reload").Run()
+	} else if exec.CommandContext(ctx, "systemctl", "--user", "is-active", "--quiet", "agent-config-sync.path").Run() == nil {
+		return
 	}
 	_ = exec.CommandContext(ctx, "systemctl", "--user", "enable", "--now", "agent-config-sync.path").Run()
 }

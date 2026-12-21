@@ -87,3 +87,39 @@ func TestSyncAll(t *testing.T) {
 		t.Errorf("expected srvA forward-synced to .claude.json: %+v", cj)
 	}
 }
+
+func TestCleanSyncConflictsSkipsHeavyDirs(t *testing.T) {
+	home := t.TempDir()
+	p := NewPaths(home)
+
+	keep := []string{
+		filepath.Join(p.GeminiDir, ".stversions", "a.sync-conflict-1.md"),
+		filepath.Join(p.AgentsDir, "node_modules", "pkg", "b.sync-conflict-2.js"),
+		filepath.Join(p.ClaudeDir, "cache", "c.sync-conflict-3.json"),
+	}
+	remove := []string{
+		filepath.Join(p.AgentsDir, "d.sync-conflict-4.md"),
+		filepath.Join(p.ClaudeDir, "skills", "e.sync-conflict-5.md"),
+	}
+	for _, f := range append(append([]string(nil), keep...), remove...) {
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	CleanSyncConflicts(p)
+
+	for _, f := range keep {
+		if _, err := os.Stat(f); err != nil {
+			t.Errorf("expected %s to be preserved (skipped dir), err=%v", f, err)
+		}
+	}
+	for _, f := range remove {
+		if _, err := os.Stat(f); !os.IsNotExist(err) {
+			t.Errorf("expected %s to be removed", f)
+		}
+	}
+}

@@ -16,8 +16,8 @@ func PythonPip() recipe.Recipe {
 		Run: func(ctx context.Context, rc *recipe.Context) error {
 			rc.Log.Step("Core: Python 3 & pip")
 			hasPip := func() bool {
-				_, err := rc.Exec.Output(ctx, "python3", "-c", "import pip")
-				return err == nil
+				vers, err := installedPythonVersions(ctx, rc, []string{"pip"})
+				return err == nil && vers["pip"] != ""
 			}
 			pipOK := hasPip()
 			if !pipOK {
@@ -28,6 +28,16 @@ func PythonPip() recipe.Recipe {
 				pipOK = hasPip()
 			}
 			if pipOK {
+				if rc.Opts.DryRun {
+					_ = rc.Exec.RunSilentLog(ctx, "python3", "-m", "pip", "install", "--user", "--upgrade", "pip")
+					rc.Log.Ok("pip up to date.")
+					return nil
+				}
+				needUpgrade, installed := pythonPackagesNeedUpgrade(ctx, rc, []string{"pip"})
+				if !needUpgrade {
+					rc.Log.Ok("pip up to date (" + installed["pip"] + ").")
+					return nil
+				}
 				_ = rc.Exec.RunSilentLog(ctx, "python3", "-m", "pip", "install", "--user", "--upgrade", "pip")
 				rc.Log.Ok("pip up to date.")
 			} else {

@@ -5,11 +5,37 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/jaygz316/fedora-update/internal/env"
 	"github.com/jaygz316/fedora-update/internal/execx"
 	"github.com/jaygz316/fedora-update/internal/recipe"
 )
+
+func readNpmrcPrefix(home string) string {
+	if home == "" {
+		return ""
+	}
+	b, err := os.ReadFile(filepath.Join(home, ".npmrc"))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "prefix=") {
+			val := strings.TrimSpace(strings.TrimPrefix(trimmed, "prefix="))
+			val = strings.Trim(val, `"'`)
+			if strings.HasPrefix(val, "~/") {
+				return filepath.Join(home, val[2:])
+			}
+			return val
+		}
+	}
+	return ""
+}
 
 // NpmGlobal ensures user-scoped npm prefix, baseline global packages, and updates npm/pnpm globals.
 func NpmGlobal() recipe.Recipe {
@@ -26,8 +52,11 @@ func NpmGlobal() recipe.Recipe {
 			}
 			rc.Log.Step("Core: NPM Global Configuration & Tools")
 
-			prefixOut, _ := rc.Exec.Output(ctx, "npm", "config", "get", "prefix")
-			npmPrefix := strings.TrimSpace(string(prefixOut))
+			npmPrefix := readNpmrcPrefix(rc.HomeDir)
+			if npmPrefix == "" || npmPrefix == "/usr" || npmPrefix == "/usr/local" {
+				prefixOut, _ := rc.Exec.Output(ctx, "npm", "config", "get", "prefix")
+				npmPrefix = strings.TrimSpace(string(prefixOut))
+			}
 			npmGlobal := filepath.Join(rc.HomeDir, ".npm-global")
 			if npmPrefix == "/usr" || npmPrefix == "/usr/local" || npmPrefix == "" {
 				rc.Log.Bootstrap("Configuring user npm prefix → " + npmGlobal)
@@ -65,16 +94,6 @@ func NpmGlobal() recipe.Recipe {
 			if rc.Opts.DryRun {
 				rc.Log.DryRun("Would check outdated global NPM packages and run npm/pnpm update -g")
 			} else {
-				outdatedBytes, _ := rc.Exec.Output(ctx, "npm", "outdated", "-g", "--json")
-				outdated := strings.TrimSpace(string(outdatedBytes))
-				if outdated != "" && outdated != "{}" {
-					rc.Log.Action("Updating outdated global NPM packages...")
-					_ = rc.Exec.RunSilentLog(ctx, "npm", "update", "-g")
-					rc.Log.Ok("NPM global packages updated.")
-				} else {
-					rc.Log.Ok("NPM global config synced (all packages current).")
-				}
-
 				pnpmCmd := filepath.Join(npmGlobal, "bin", "pnpm")
 				if _, err := os.Stat(pnpmCmd); err != nil {
 					if p, ok := execx.LookPath("pnpm"); ok {
@@ -83,6 +102,7 @@ func NpmGlobal() recipe.Recipe {
 						pnpmCmd = ""
 					}
 				}
+				runPnpm := false
 				if pnpmCmd != "" {
 					pnpmHome := os.Getenv("PNPM_HOME")
 					if pnpmHome == "" {
@@ -92,7 +112,37 @@ func NpmGlobal() recipe.Recipe {
 					_ = os.MkdirAll(filepath.Join(pnpmHome, "bin"), 0o755)
 					env.PrependPATH(pnpmHome)
 					env.PrependPATH(filepath.Join(pnpmHome, "bin"))
-					_ = rc.Exec.RunSilentLog(ctx, pnpmCmd, "update", "-g")
+					if fi, err := os.Stat(filepath.Join(pnpmHome, "global")); err == nil && fi.IsDir() {
+						runPnpm = true
+					}
+				}
+
+				npmUpdated := false
+				var wg sync.WaitGroup
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					outdatedBytes, _ := rc.Exec.Output(ctx, "npm", "outdated", "-g", "--json")
+					outdated := strings.TrimSpace(string(outdatedBytes))
+					if outdated != "" && outdated != "{}" {
+						rc.Log.Action("Updating outdated global NPM packages...")
+						_ = rc.Exec.RunSilentLog(ctx, "npm", "update", "-g")
+						npmUpdated = true
+					}
+				}()
+				if runPnpm {
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						_ = rc.Exec.RunSilentLog(ctx, pnpmCmd, "update", "-g")
+					}()
+				}
+				wg.Wait()
+
+				if npmUpdated {
+					rc.Log.Ok("NPM global packages updated.")
+				} else {
+					rc.Log.Ok("NPM global config synced (all packages current).")
 				}
 			}
 

@@ -39,6 +39,9 @@ func PythonCLISuite() recipe.Recipe {
 					if rc.Opts.DryRun {
 						return
 					}
+					if needUpgrade, _ := pythonPackagesNeedUpgrade(ctx, rc, userLibs); !needUpgrade {
+						return
+					}
 					args := append([]string{"-m", "pip", "install", "--user", "--upgrade"}, userLibs...)
 					_, _ = rc.Exec.StreamLines(ctx, "python3", args, nil, func(line string) {
 						if strings.Contains(line, "Successfully installed") || strings.Contains(line, "Downloading") {

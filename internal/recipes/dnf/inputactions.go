@@ -26,6 +26,7 @@ func InputActions() recipe.Recipe {
 		Module: "dnf",
 		Slug:   "inputactions",
 		Title:  "Updating & enabling InputActions (KWin)",
+		After:  "upgrade",
 		Run: func(ctx context.Context, rc *recipe.Context) error {
 			dataHome := os.Getenv("XDG_DATA_HOME")
 			if dataHome == "" {
@@ -161,7 +162,7 @@ func InputActions() recipe.Recipe {
 				rc.Log.Ok("InputActions already up to date (KWin ABI " + kwinDisp + ").")
 			}
 
-			if _, ok := execx.LookPath("kwriteconfig6"); ok {
+			if _, ok := execx.LookPath("kwriteconfig6"); ok && (rebuilt || !kwinPluginEnabled(rc.HomeDir, effectName)) {
 				_, _ = rc.Exec.Output(ctx, "kwriteconfig6", "--file", "kwinrc", "--group", "Plugins", "--key", effectName+"Enabled", "true")
 			}
 
@@ -261,6 +262,30 @@ func ensureInputActionsDeps(ctx context.Context, rc *recipe.Context) {
 	if err := rc.Exec.RunSilentLog(ctx, "sudo", append([]string{"dnf", "install", "-y"}, missing...)...); err != nil {
 		rc.Log.Warn("Failed to install some InputActions build dependencies; see " + rc.LogFilePath + " for details.")
 	}
+}
+
+func kwinPluginEnabled(home, effectName string) bool {
+	cfgHome := os.Getenv("XDG_CONFIG_HOME")
+	if cfgHome == "" {
+		cfgHome = filepath.Join(home, ".config")
+	}
+	b, err := os.ReadFile(filepath.Join(cfgHome, "kwinrc"))
+	if err != nil {
+		return false
+	}
+	targetKey := effectName + "Enabled="
+	inPlugins := false
+	for _, line := range strings.Split(string(b), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+			inPlugins = trimmed == "[Plugins]"
+			continue
+		}
+		if inPlugins && strings.HasPrefix(trimmed, targetKey) {
+			return strings.TrimSpace(strings.TrimPrefix(trimmed, targetKey)) == "true"
+		}
+	}
+	return false
 }
 
 func scanKWinABI(soPath string) string {
