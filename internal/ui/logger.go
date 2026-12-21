@@ -28,6 +28,7 @@ type Logger struct {
 	stepCount  int
 	totalSteps int
 	stepStart  time.Time
+	hook       LogHook
 }
 
 // NewLogger creates a Logger writing to termW and logW (defaulting nil writers to io.Discard).
@@ -52,6 +53,22 @@ func (l *Logger) NewChild(termW, logW io.Writer, stepStart, totalSteps int) *Log
 	c.stepCount = stepStart
 	c.totalSteps = totalSteps
 	return c
+}
+
+// SetHook registers a callback invoked on structured log events (outside Logger's mutex).
+func (l *Logger) SetHook(fn LogHook) {
+	l.mu.Lock()
+	l.hook = fn
+	l.mu.Unlock()
+}
+
+func (l *Logger) emit(kind LogEventKind, msg string) {
+	l.mu.Lock()
+	fn := l.hook
+	l.mu.Unlock()
+	if fn != nil {
+		fn(kind, msg)
+	}
 }
 
 // SetTotalSteps sets the denominator displayed in [step/total] headers.
@@ -154,7 +171,11 @@ func (l *Logger) Step(title string) {
 	}
 	_, _ = io.WriteString(l.termW, line)
 	_, _ = io.WriteString(l.logW, line)
+	fn := l.hook
 	l.mu.Unlock()
+	if fn != nil {
+		fn(LogStep, title)
+	}
 }
 
 // SkipStep increments the step counter and prints a skipped step header.
@@ -172,22 +193,29 @@ func (l *Logger) SkipStep(title, reason string) {
 	}
 	_, _ = io.WriteString(l.termW, line)
 	_, _ = io.WriteString(l.logW, line)
+	fn := l.hook
 	l.mu.Unlock()
+	if fn != nil {
+		fn(LogSkipStep, title+" ("+reason+")")
+	}
 }
 
 // Substep logs a numbered sub-operation inside a step.
 func (l *Logger) Substep(idx, total int, msg string) {
 	l.writeBoth(fmt.Sprintf("  %s%s--> [%d/%d]%s %s\n", Bold, Cyan, idx, total, Reset, msg))
+	l.emit(LogSubstep, fmt.Sprintf("[%d/%d] %s", idx, total, msg))
 }
 
 // Action logs an active progress action.
 func (l *Logger) Action(msg string) {
 	l.writeBoth(fmt.Sprintf("  %s... %s%s\n", Cyan, msg, Reset))
+	l.emit(LogAction, msg)
 }
 
 // Info logs an informational line.
 func (l *Logger) Info(msg string) {
 	l.writeBoth(fmt.Sprintf("  %s[*] %s%s\n", Bold, msg, Reset))
+	l.emit(LogInfo, msg)
 }
 
 // Ok logs success, appending elapsed duration if the current step ran for at least 3s.
@@ -207,27 +235,35 @@ func (l *Logger) Ok(msg string) {
 	l.stepStart = time.Time{}
 	_, _ = io.WriteString(l.termW, line)
 	_, _ = io.WriteString(l.logW, line)
+	fn := l.hook
 	l.mu.Unlock()
+	if fn != nil {
+		fn(LogOk, msg)
+	}
 }
 
 // Warn logs a warning line.
 func (l *Logger) Warn(msg string) {
 	l.writeBoth(fmt.Sprintf("  %s^ WARNING: %s%s\n", Yellow, msg, Reset))
+	l.emit(LogWarn, msg)
 }
 
 // Err logs an error line.
 func (l *Logger) Err(msg string) {
 	l.writeBoth(fmt.Sprintf("  %s^ ERROR: %s%s\n", Red, msg, Reset))
+	l.emit(LogErr, msg)
 }
 
 // Bootstrap logs a bootstrap install notice.
 func (l *Logger) Bootstrap(msg string) {
 	l.writeBoth(fmt.Sprintf("  %s%s--> [BOOTSTRAP] %s%s\n", Bold, Magenta, msg, Reset))
+	l.emit(LogBootstrap, msg)
 }
 
 // Skip logs a skipped item inside a step.
 func (l *Logger) Skip(msg string) {
 	l.writeBoth(fmt.Sprintf("  %s[SKIP] %s%s\n", Yellow, msg, Reset))
+	l.emit(LogSkip, msg)
 }
 
 // DryRun logs a dry-run preview line.

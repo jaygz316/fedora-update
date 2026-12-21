@@ -122,6 +122,7 @@ func InputActions() recipe.Recipe {
 			}
 			if needRebuild {
 				rc.Log.Action("Rebuilding InputActions (" + reason + ")...")
+				ensureInputActionsDeps(ctx, rc)
 				tmpFile, err := os.CreateTemp("", "inputactions-installer-*.sh")
 				if err != nil {
 					return err
@@ -209,6 +210,56 @@ func InputActions() recipe.Recipe {
 			}
 			return nil
 		},
+	}
+}
+
+func ensureInputActionsDeps(ctx context.Context, rc *recipe.Context) {
+	if _, hasRPM := execx.LookPath("rpm"); !hasRPM {
+		return
+	}
+	if _, hasDNF := execx.LookPath("dnf"); !hasDNF {
+		return
+	}
+	deps := []string{
+		"cmake",
+		"extra-cmake-modules",
+		"gcc-c++",
+		"qt6-qtbase-devel",
+		"qt6-qtdeclarative-devel",
+		"cli11-devel",
+		"kwin-devel",
+		"layer-shell-qt-devel",
+		"kf6-ki18n-devel",
+		"kf6-kguiaddons-devel",
+		"kf6-kcmutils-devel",
+		"kf6-kconfigwidgets-devel",
+		"wayland-devel",
+		"yaml-cpp-devel",
+		"libepoxy-devel",
+		"libevdev-devel",
+		"libdrm-devel",
+	}
+	out, err := rc.Exec.CombinedOutput(ctx, "rpm", append([]string{"-q"}, deps...)...)
+	if err == nil {
+		return
+	}
+	var missing []string
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "package ") && strings.HasSuffix(line, " is not installed") {
+			pkg := strings.TrimPrefix(line, "package ")
+			pkg = strings.TrimSuffix(pkg, " is not installed")
+			if pkg != "" {
+				missing = append(missing, pkg)
+			}
+		}
+	}
+	if len(missing) == 0 {
+		return
+	}
+	rc.Log.Action("Installing missing InputActions build dependencies (" + strings.Join(missing, " ") + ")...")
+	if err := rc.Exec.RunSilentLog(ctx, "sudo", append([]string{"dnf", "install", "-y"}, missing...)...); err != nil {
+		rc.Log.Warn("Failed to install some InputActions build dependencies; see " + rc.LogFilePath + " for details.")
 	}
 }
 

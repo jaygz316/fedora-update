@@ -5,6 +5,7 @@ import (
 	"context"
 	"debug/buildinfo"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -53,7 +54,7 @@ func GolangTooling() recipe.Recipe {
 				wg.Add(1)
 				go func(idx int, binName, modInstall string) {
 					defer wg.Done()
-					subLog := ui.NewLogger(&bufs[idx], rc.Log.LogWriter())
+					subLog := ui.NewLogger(&bufs[idx], io.Discard)
 					updateGoTool(ctx, rc, subLog, binName, modInstall)
 				}(i, tool.bin, tool.path)
 			}

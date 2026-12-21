@@ -12,7 +12,7 @@ import (
 	"github.com/jaygz316/fedora-update/internal/recipe"
 )
 
-// ProjectsSync fetches and fast-forwards clean git repos in ~/projects (max 6 concurrent).
+// ProjectsSync fetches and fast-forwards clean git repos in ~/projects (max 12 concurrent).
 func ProjectsSync() recipe.Recipe {
 	return recipe.Recipe{
 		Module: "git",
@@ -58,9 +58,9 @@ func ProjectsSync() recipe.Recipe {
 				return nil
 			}
 
-			rc.Log.Action(fmt.Sprintf("Syncing %d repositories in ~/projects (max 6 concurrent)...", len(repos)))
+			rc.Log.Action(fmt.Sprintf("Syncing %d repositories in ~/projects (max 12 concurrent)...", len(repos)))
 			results := make([]gitsync.SyncResult, len(repos))
-			sem := make(chan struct{}, 6)
+			sem := make(chan struct{}, 12)
 			var wg sync.WaitGroup
 			for i, r := range repos {
 				wg.Add(1)

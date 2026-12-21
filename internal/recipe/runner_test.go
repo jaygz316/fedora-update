@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -136,5 +137,174 @@ func TestRunnerBootstrapConcurrencyAndAfterGating(t *testing.T) {
 		if m[1] != fmt.Sprintf("%d", i+1) || m[2] != "3" {
 			t.Fatalf("step %d got [%s/%s], want [%d/3]", i, m[1], m[2], i+1)
 		}
+	}
+}
+
+func TestRunnerIndependentWaveOverlapsBootstrap(t *testing.T) {
+	bootStarted := make(chan struct{})
+	dnfStarted := make(chan struct{})
+	var bootDone atomic.Bool
+	var coreSawBootDone atomic.Bool
+	var devSawBootDone atomic.Bool
+
+	recs := []Recipe{
+		{
+			Module: "core", Slug: "b1", Title: "b1", Bootstrap: true,
+			Run: func(ctx context.Context, rc *Context) error {
+				rc.Log.Step("b1")
+				close(bootStarted)
+				select {
+				case <-dnfStarted:
+				case <-time.After(2 * time.Second):
+					t.Error("expected independent dnf module to start while bootstrap is running")
+				}
+				time.Sleep(20 * time.Millisecond)
+				bootDone.Store(true)
+				return nil
+			},
+		},
+		{
+			Module: "core", Slug: "c1", Title: "c1",
+			Run: func(ctx context.Context, rc *Context) error {
+				rc.Log.Step("c1")
+				coreSawBootDone.Store(bootDone.Load())
+				return nil
+			},
+		},
+		{
+			Module: "dnf", Slug: "d1", Title: "d1",
+			Run: func(ctx context.Context, rc *Context) error {
+				rc.Log.Step("d1")
+				<-bootStarted
+				close(dnfStarted)
+				return nil
+			},
+		},
+		{
+			Module: "dev", Slug: "v1", Title: "v1",
+			Run: func(ctx context.Context, rc *Context) error {
+				rc.Log.Step("v1")
+				devSawBootDone.Store(bootDone.Load())
+				return nil
+			},
+		},
+	}
+
+	var termBuf, logBuf bytes.Buffer
+	rn := &Runner{
+		Recipes: recs,
+		Opts:    cli.Options{},
+		Log:     ui.NewLogger(&termBuf, &logBuf),
+		TermW:   &termBuf,
+		LogW:    &logBuf,
+		Locks:   lock.NewManager(),
+		State:   NewSharedState(false),
+	}
+	rn.RunAll(context.Background())
+
+	if !coreSawBootDone.Load() {
+		t.Error("expected non-bootstrap core module to wait for bootstrap completion")
+	}
+	if !devSawBootDone.Load() {
+		t.Error("expected dev module to wait for bootstrap completion")
+	}
+}
+
+type recordingObserver struct {
+	mu           sync.Mutex
+	inited       bool
+	totalSteps   int
+	moduleStarts []string
+	moduleDones  []string
+	recipeStarts []string
+	recipeLogs   int
+	recipeDones  []string
+}
+
+func (o *recordingObserver) OnInit(plans []ModulePlan, totalSteps int) {
+	o.mu.Lock()
+	o.inited = true
+	o.totalSteps = totalSteps
+	o.mu.Unlock()
+}
+
+func (o *recordingObserver) OnModuleStart(modKey string) {
+	o.mu.Lock()
+	o.moduleStarts = append(o.moduleStarts, modKey)
+	o.mu.Unlock()
+}
+
+func (o *recordingObserver) OnModuleDone(modKey string, _ time.Duration) {
+	o.mu.Lock()
+	o.moduleDones = append(o.moduleDones, modKey)
+	o.mu.Unlock()
+}
+
+func (o *recordingObserver) OnRecipeStart(modKey, slug, _ string) {
+	o.mu.Lock()
+	o.recipeStarts = append(o.recipeStarts, modKey+"/"+slug)
+	o.mu.Unlock()
+}
+
+func (o *recordingObserver) OnRecipeLog(_, _ string, _ ui.LogEventKind, _ string) {
+	o.mu.Lock()
+	o.recipeLogs++
+	o.mu.Unlock()
+}
+
+func (o *recordingObserver) OnRecipeDone(modKey, slug string, _ time.Duration, _ error) {
+	o.mu.Lock()
+	o.recipeDones = append(o.recipeDones, modKey+"/"+slug)
+	o.mu.Unlock()
+}
+
+func TestRunnerObserverEvents(t *testing.T) {
+	obs := &recordingObserver{}
+	recs := []Recipe{
+		{
+			Module: "core", Slug: "b1", Title: "b1", Bootstrap: true,
+			Run: func(ctx context.Context, rc *Context) error {
+				rc.Log.Step("b1")
+				rc.Log.Ok("ok")
+				return nil
+			},
+		},
+		{
+			Module: "dnf", Slug: "d1", Title: "d1",
+			Run: func(ctx context.Context, rc *Context) error {
+				rc.Log.Step("d1")
+				rc.Log.Action("checking")
+				rc.Log.Ok("ok")
+				return nil
+			},
+		},
+	}
+
+	var termBuf, logBuf bytes.Buffer
+	rn := &Runner{
+		Recipes:  recs,
+		Opts:     cli.Options{},
+		Log:      ui.NewLogger(&termBuf, &logBuf),
+		TermW:    &termBuf,
+		LogW:     &logBuf,
+		Locks:    lock.NewManager(),
+		State:    NewSharedState(false),
+		Observer: obs,
+	}
+	rn.RunAll(context.Background())
+
+	obs.mu.Lock()
+	defer obs.mu.Unlock()
+	if !obs.inited || obs.totalSteps != 2 {
+		t.Fatalf("OnInit inited=%v totalSteps=%d, want true, 2", obs.inited, obs.totalSteps)
+	}
+	if len(obs.moduleStarts) != 2 || len(obs.moduleDones) != 2 {
+		t.Fatalf("module starts/dones = %d/%d, want 2/2", len(obs.moduleStarts), len(obs.moduleDones))
+	}
+	if len(obs.recipeStarts) != 2 || len(obs.recipeDones) != 2 {
+		t.Fatalf("recipe starts/dones = %d/%d, want 2/2", len(obs.recipeStarts), len(obs.recipeDones))
+	}
+	if obs.recipeLogs < 5 {
+		t.Fatalf("recipeLogs = %d, want >= 5", obs.recipeLogs)
 	}
 }

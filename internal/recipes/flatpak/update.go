@@ -96,9 +96,9 @@ func maskDowngradedFlatpaks(ctx context.Context, rc *recipe.Context) {
 	}()
 	mwg.Wait()
 
-	// Fan out read-only info + remote-info checks across 8 workers.
+	// Fan out read-only info + remote-info checks across 12 workers.
 	decisions := make([]maskAction, len(apps))
-	sem := make(chan struct{}, 8)
+	sem := make(chan struct{}, 12)
 	var wg sync.WaitGroup
 	for i, a := range apps {
 		wg.Add(1)
@@ -125,7 +125,9 @@ func maskDowngradedFlatpaks(ctx context.Context, rc *recipe.Context) {
 			}()
 			go func() {
 				defer iwg.Done()
-				remoteB, _ = rc.Exec.Output(ctx, "flatpak", "remote-info", fa.origin, "app/"+fa.app+"/"+arch+"/master")
+				rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+				defer cancel()
+				remoteB, _ = rc.Exec.Output(rctx, "flatpak", "remote-info", fa.origin, "app/"+fa.app+"/"+arch+"/master")
 			}()
 			iwg.Wait()
 
