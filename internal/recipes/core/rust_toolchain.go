@@ -1,0 +1,94 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/jaygz316/fedora-update/internal/env"
+	"github.com/jaygz316/fedora-update/internal/execx"
+	"github.com/jaygz316/fedora-update/internal/netx"
+	"github.com/jaygz316/fedora-update/internal/recipe"
+)
+
+var reSemver = regexp.MustCompile(`[0-9]+\.[0-9]+\.[0-9]+`)
+
+type crateResp struct {
+	Crate struct {
+		MaxVersion string `json:"max_version"`
+	} `json:"crate"`
+}
+
+// RustToolchain installs/updates rustup toolchains and cargo-tauri when present.
+func RustToolchain() recipe.Recipe {
+	return recipe.Recipe{
+		Module: "core",
+		Slug:   "rust-toolchain",
+		Title:  "Rust Toolchain & Cargo Tools (rustup)",
+		Run: func(ctx context.Context, rc *recipe.Context) error {
+			rc.Log.Step("Core: Rust Toolchain & Cargo Tools (rustup)")
+			rustupBin := filepath.Join(rc.HomeDir, ".cargo", "bin", "rustup")
+			if _, ok := execx.LookPath("rustup"); !ok {
+				if _, err := os.Stat(rustupBin); err != nil {
+					rc.Log.Bootstrap("Installing Rustup...")
+					if rc.Opts.DryRun {
+						rc.Log.DryRun("Would install rustup toolchain from https://sh.rustup.rs")
+						return nil
+					}
+					_ = rc.Exec.RunBash(ctx, "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable")
+					env.PrependPATH(filepath.Join(rc.HomeDir, ".cargo", "bin"))
+				}
+			}
+
+			if _, ok := execx.LookPath("rustup"); ok || fileExists(rustupBin) {
+				env.PrependPATH(filepath.Join(rc.HomeDir, ".cargo", "bin"))
+				if rc.Opts.DryRun {
+					rc.Log.DryRun("Would run: rustup update")
+				} else {
+					_, _ = rc.Exec.StreamLines(ctx, "rustup", []string{"update"}, nil, func(line string) {
+						rc.Log.LogOnly(line + "\n")
+						if strings.Contains(line, "installed") || strings.Contains(line, "updated") || strings.Contains(line, "unchanged") {
+							rc.Log.Print("  " + line + "\n")
+						}
+					})
+				}
+
+				tauriBin := filepath.Join(rc.HomeDir, ".cargo", "bin", "cargo-tauri")
+				if fileExists(tauriBin) {
+					verOut, _ := rc.Exec.Output(ctx, "cargo", "tauri", "--version")
+					current := reSemver.FindString(string(verOut))
+					latest := ""
+					if body, err := netx.HTTPGetBytes(ctx, "https://crates.io/api/v1/crates/tauri-cli", 5*time.Second, map[string]string{"User-Agent": "fedora-update"}); err == nil {
+						var cr crateResp
+						if json.Unmarshal(body, &cr) == nil {
+							latest = cr.Crate.MaxVersion
+						}
+					}
+					if current != "" && latest != "" && current == latest {
+						rc.Log.Ok("tauri-cli already up to date (" + current + ").")
+					} else {
+						curDisp := current
+						if curDisp == "" {
+							curDisp = "unknown"
+						}
+						rc.Log.Action("Updating tauri-cli (" + curDisp + " -> " + latest + ")...")
+						_ = rc.Exec.RunSilentLog(ctx, "cargo", "install", "tauri-cli", "--locked")
+					}
+				}
+				rc.Log.Ok("Rust toolchain up to date.")
+			} else {
+				rc.Log.Warn("Rust toolchain installation could not be completed.")
+			}
+			return nil
+		},
+	}
+}
+
+func fileExists(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && !info.IsDir()
+}
