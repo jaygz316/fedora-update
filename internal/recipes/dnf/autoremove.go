@@ -5,6 +5,7 @@ import (
 
 	"github.com/jaygz316/fedora-update/internal/execx"
 	"github.com/jaygz316/fedora-update/internal/recipe"
+	"github.com/jaygz316/fedora-update/internal/recipes/util"
 )
 
 // Autoremove removes unused DNF dependencies.
@@ -25,7 +26,7 @@ func Autoremove() recipe.Recipe {
 			}
 			matched := false
 			_, err := rc.Exec.StreamLines(ctx, "sudo", []string{"dnf", "autoremove", "-y"}, nil, func(line string) {
-				if containsAny(line, "Removing:", "Freed space", "Nothing to do", "Complete") {
+				if util.ContainsAny(line, "Removing:", "Freed space", "Nothing to do", "Complete") {
 					matched = true
 					rc.Log.Print("  " + line + "\n")
 				}

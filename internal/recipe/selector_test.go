@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/jaygz316/fedora-update/internal/cli"
+	"github.com/jaygz316/fedora-update/internal/proc"
 )
 
 func sampleRecipes() []Recipe {
@@ -13,7 +14,7 @@ func sampleRecipes() []Recipe {
 	return []Recipe{
 		{Module: "core", Slug: "c-build-tools", Title: "C/C++ Build Toolchain", Bootstrap: true, Run: noop},
 		{Module: "core", Slug: "android-studio-canary", Title: "Android Studio Latest Preview (Canary)", Run: noop},
-		{Module: "core", Slug: "rustdesk", Title: "RustDesk Remote Desktop", RunningCheck: func() bool { return true }, Run: noop},
+		{Module: "core", Slug: "rustdesk", Title: "RustDesk Remote Desktop", RunningCheck: func(proc.Snapshot) bool { return true }, Run: noop},
 		{Module: "core", Slug: "hostlink", Title: "Hostlink (Remote Desktop Client & Server)", Run: noop},
 		{Module: "dev", Slug: "vscode-extensions", Title: "Visual Studio Code extensions", Run: noop},
 		{Module: "cleanup", Slug: "ssd-trim", Title: "SSD TRIM", RequireTrim: true, Run: noop},

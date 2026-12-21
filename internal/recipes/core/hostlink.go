@@ -11,6 +11,7 @@ import (
 	"github.com/jaygz316/fedora-update/internal/gitsync"
 	"github.com/jaygz316/fedora-update/internal/proc"
 	"github.com/jaygz316/fedora-update/internal/recipe"
+	"github.com/jaygz316/fedora-update/internal/recipes/util"
 )
 
 // Hostlink syncs ~/projects/hostlink and rebuilds installed GTK4 client and/or systemd server daemon.
@@ -19,15 +20,15 @@ func Hostlink() recipe.Recipe {
 		Module:       "core",
 		Slug:         "hostlink",
 		Title:        "Hostlink (Remote Desktop Client & Server)",
-		RunningCheck: func() bool { return proc.IsRunning(proc.HostlinkLinuxPIDs) },
+		RunningCheck: func(s proc.Snapshot) bool { return len(proc.HostlinkLinuxPIDsFrom(s)) > 0 },
 		Run: func(ctx context.Context, rc *recipe.Context) error {
 			repoDir := filepath.Join(rc.HomeDir, "projects", "hostlink")
 			clientBin := filepath.Join(rc.HomeDir, ".local", "bin", "hostlink-linux")
 			serviceFile := filepath.Join(rc.HomeDir, ".config", "systemd", "user", "hostlink.service")
 
 			_, hasClientBin := execx.LookPath("hostlink-linux")
-			hasClient := fileExists(clientBin) || hasClientBin
-			hasServer := fileExists(serviceFile)
+			hasClient := util.FileExists(clientBin) || hasClientBin
+			hasServer := util.FileExists(serviceFile)
 			if !hasServer {
 				if _, err := rc.Exec.Output(ctx, "systemctl", "--user", "cat", "hostlink.service"); err == nil {
 					hasServer = true
@@ -68,7 +69,7 @@ func Hostlink() recipe.Recipe {
 			_ = os.MkdirAll(stateDir, 0o755)
 
 			rc.Log.Action("Syncing ~/projects/hostlink...")
-			_ = gitsync.FastForwardSync(ctx, rc.Locks, rc.LogFilePath, repoDir)
+			_ = gitsync.FastForwardSync(ctx, rc.Locks, rc.Log.LogWriter(), repoDir)
 
 			// 1. Native Linux GTK4 client
 			clientDir := filepath.Join(repoDir, "clients", "linux")
@@ -90,14 +91,14 @@ func Hostlink() recipe.Recipe {
 func updateHostlinkClient(ctx context.Context, rc *recipe.Context, repoDir, clientDir, clientBin, stampPath string) {
 	shaOut, _ := rc.Exec.Output(ctx, "git", "-C", repoDir, "rev-list", "-1", "HEAD", "--", "clients/linux")
 	clientSHA := strings.TrimSpace(string(shaOut))
-	prevSHA := readTrimmed(stampPath)
+	prevSHA := util.ReadTrimmed(stampPath)
 
-	if !rc.ExplicitTarget && fileExists(clientBin) && clientSHA != "" && prevSHA == clientSHA {
-		rc.Log.Ok("Hostlink Linux client up to date (" + shortSHA(clientSHA) + ").")
+	if !rc.ExplicitTarget && util.FileExists(clientBin) && clientSHA != "" && prevSHA == clientSHA {
+		rc.Log.Ok("Hostlink Linux client up to date (" + util.ShortSHA(clientSHA) + ").")
 		return
 	}
 	if proc.IsRunning(proc.HostlinkLinuxPIDs) && !rc.Force {
-		rc.Log.Skip("Hostlink Linux client is running; update (" + shortSHA(prevSHA) + " -> " + shortSHA(clientSHA) + ") is available (use --force to update).")
+		rc.Log.Skip("Hostlink Linux client is running; update (" + util.ShortSHA(prevSHA) + " -> " + util.ShortSHA(clientSHA) + ") is available (use --force to update).")
 		return
 	}
 	if _, err := rc.Exec.Output(ctx, "pkg-config", "--exists", "gtk4", "libadwaita-1", "cairo", "dav1d"); err != nil {
@@ -107,9 +108,9 @@ func updateHostlinkClient(ctx context.Context, rc *recipe.Context, repoDir, clie
 
 	prefix := ""
 	if prevSHA != "" {
-		prefix = shortSHA(prevSHA) + " -> "
+		prefix = util.ShortSHA(prevSHA) + " -> "
 	}
-	rc.Log.Action("Building Hostlink Linux client (" + prefix + shortSHA(clientSHA) + ")...")
+	rc.Log.Action("Building Hostlink Linux client (" + prefix + util.ShortSHA(clientSHA) + ")...")
 	if err := rc.Exec.Run(ctx, "make", "-C", clientDir, "build"); err != nil {
 		rc.Log.Warn("Failed to build Hostlink Linux client; see " + rc.LogFilePath + " for details.")
 		return
@@ -133,7 +134,7 @@ func updateHostlinkClient(ctx context.Context, rc *recipe.Context, repoDir, clie
 		if clientSHA != "" {
 			_ = os.WriteFile(stampPath, []byte(clientSHA+"\n"), 0o644)
 		}
-		rc.Log.Ok("Hostlink Linux client updated to " + shortSHA(clientSHA) + ".")
+		rc.Log.Ok("Hostlink Linux client updated to " + util.ShortSHA(clientSHA) + ".")
 	} else {
 		rc.Log.Warn("Failed to install Hostlink Linux client; see " + rc.LogFilePath + " for details.")
 	}
@@ -145,27 +146,27 @@ func updateHostlinkClient(ctx context.Context, rc *recipe.Context, repoDir, clie
 func updateHostlinkServer(ctx context.Context, rc *recipe.Context, repoDir, serviceFile, stampPath string) {
 	shaOut, _ := rc.Exec.Output(ctx, "git", "-C", repoDir, "rev-list", "-1", "HEAD", "--", "cmd", "internal", "web", "go.mod", "go.sum", "Makefile", "deploy")
 	serverSHA := strings.TrimSpace(string(shaOut))
-	prevSHA := readTrimmed(stampPath)
+	prevSHA := util.ReadTrimmed(stampPath)
 
 	srcUnit := filepath.Join(repoDir, "deploy", "hostlink.service")
 	unitChanged := false
-	if fileExists(srcUnit) && fileExists(serviceFile) {
+	if util.FileExists(srcUnit) && util.FileExists(serviceFile) {
 		a, _ := os.ReadFile(srcUnit)
 		b, _ := os.ReadFile(serviceFile)
 		unitChanged = !bytes.Equal(a, b)
 	}
 
 	binPath := filepath.Join(repoDir, "bin", "hostlink")
-	if !rc.ExplicitTarget && fileExists(binPath) && serverSHA != "" && prevSHA == serverSHA && !unitChanged {
-		rc.Log.Ok("Hostlink server up to date (" + shortSHA(serverSHA) + ").")
+	if !rc.ExplicitTarget && util.FileExists(binPath) && serverSHA != "" && prevSHA == serverSHA && !unitChanged {
+		rc.Log.Ok("Hostlink server up to date (" + util.ShortSHA(serverSHA) + ").")
 		return
 	}
 
 	prefix := ""
 	if prevSHA != "" {
-		prefix = shortSHA(prevSHA) + " -> "
+		prefix = util.ShortSHA(prevSHA) + " -> "
 	}
-	rc.Log.Action("Building Hostlink server (" + prefix + shortSHA(serverSHA) + ")...")
+	rc.Log.Action("Building Hostlink server (" + prefix + util.ShortSHA(serverSHA) + ")...")
 	_ = os.MkdirAll(filepath.Join(repoDir, "bin"), 0o755)
 	newBin := binPath + ".new"
 	if err := rc.Exec.RunInDir(ctx, repoDir, nil, "go", "build", "-ldflags=-s -w", "-o", newBin, "./cmd/hostlink"); err != nil {
@@ -175,7 +176,7 @@ func updateHostlinkServer(ctx context.Context, rc *recipe.Context, repoDir, serv
 	}
 	_ = os.Rename(newBin, binPath)
 
-	if fileExists(srcUnit) {
+	if util.FileExists(srcUnit) {
 		srcB, _ := os.ReadFile(srcUnit)
 		dstB, derr := os.ReadFile(serviceFile)
 		if derr != nil || !bytes.Equal(srcB, dstB) {
@@ -193,12 +194,5 @@ func updateHostlinkServer(ctx context.Context, rc *recipe.Context, repoDir, serv
 	if serverSHA != "" {
 		_ = os.WriteFile(stampPath, []byte(serverSHA+"\n"), 0o644)
 	}
-	rc.Log.Ok("Hostlink server updated to " + shortSHA(serverSHA) + ".")
-}
-
-func shortSHA(s string) string {
-	if len(s) > 7 {
-		return s[:7]
-	}
-	return s
+	rc.Log.Ok("Hostlink server updated to " + util.ShortSHA(serverSHA) + ".")
 }

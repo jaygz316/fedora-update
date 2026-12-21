@@ -4,6 +4,7 @@ package gitsync
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,21 +58,17 @@ func gitOutput(ctx context.Context, timeout time.Duration, dir, sshCmd string, a
 	return strings.TrimSpace(string(out)), err
 }
 
-func gitRunToLog(ctx context.Context, timeout time.Duration, dir, sshCmd, logFilePath string, args ...string) error {
+func gitRunToLog(ctx context.Context, timeout time.Duration, dir, sshCmd string, logW io.Writer, args ...string) error {
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	full := append([]string{"-C", dir}, args...)
 	cmd := exec.CommandContext(cctx, "git", full...)
 	cmd.Env = gitEnv(sshCmd)
-	if logFilePath != "" {
-		if lf, err := os.OpenFile(logFilePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
-			cmd.Stdout = lf
-			cmd.Stderr = lf
-			err = cmd.Run()
-			_ = lf.Close()
-			return err
-		}
+	if logW == nil {
+		logW = io.Discard
 	}
+	cmd.Stdout = logW
+	cmd.Stderr = logW
 	return cmd.Run()
 }
 
@@ -105,7 +102,7 @@ func SafeRepoUpdate(ctx context.Context, log *ui.Logger, repoPath string, dryRun
 	}
 
 	log.Action("Fetching upstream for " + name + "...")
-	if err := gitRunToLog(ctx, 45*time.Second, repoPath, gitSSHCommand, "", "fetch", "--all", "--prune"); err != nil {
+	if err := gitRunToLog(ctx, 45*time.Second, repoPath, gitSSHCommand, log.LogWriter(), "fetch", "--all", "--prune"); err != nil {
 		log.Warn("Fetch timed out for " + name + ".")
 		return
 	}
@@ -116,7 +113,7 @@ func SafeRepoUpdate(ctx context.Context, log *ui.Logger, repoPath string, dryRun
 		return
 	}
 	log.Info("Pulling upstream changes into " + name + "...")
-	if err := gitRunToLog(ctx, 60*time.Second, repoPath, gitSSHCommand, "", "pull", "--rebase", "--autostash"); err == nil {
+	if err := gitRunToLog(ctx, 60*time.Second, repoPath, gitSSHCommand, log.LogWriter(), "pull", "--rebase", "--autostash"); err == nil {
 		log.Ok(name + " synchronized.")
 	} else {
 		log.Warn("Pull/rebase failed for " + name + ".")
@@ -124,7 +121,7 @@ func SafeRepoUpdate(ctx context.Context, log *ui.Logger, repoPath string, dryRun
 }
 
 // FastForwardSync acquires a per-repo flock and pulls cleanly only when behind and not ahead/dirty.
-func FastForwardSync(ctx context.Context, locks *lock.Manager, logFilePath, repoPath string) SyncResult {
+func FastForwardSync(ctx context.Context, locks *lock.Manager, logW io.Writer, repoPath string) SyncResult {
 	name := filepath.Base(repoPath)
 	if locks != nil {
 		g, err := locks.Acquire(ctx, lock.GitLockPath(name), 60*time.Second)
@@ -142,7 +139,7 @@ func FastForwardSync(ctx context.Context, locks *lock.Manager, logFilePath, repo
 	if err != nil || upstream == "" {
 		return SyncResult{Status: StatusSkipNoUpstream, Name: name}
 	}
-	if err := gitRunToLog(ctx, 30*time.Second, repoPath, gitFastSSHCommand, logFilePath, "fetch", "--quiet"); err != nil {
+	if err := gitRunToLog(ctx, 30*time.Second, repoPath, gitFastSSHCommand, logW, "fetch", "--quiet"); err != nil {
 		return SyncResult{Status: StatusFailed, Name: name, Detail: "fetch failed"}
 	}
 	ahead, behind := AheadBehind(ctx, repoPath)
@@ -159,7 +156,7 @@ func FastForwardSync(ctx context.Context, locks *lock.Manager, logFilePath, repo
 	if oldShort == "" {
 		oldShort = "?"
 	}
-	if err := gitRunToLog(ctx, 45*time.Second, repoPath, gitFastSSHCommand, logFilePath, "pull", "--ff-only", "--quiet"); err != nil {
+	if err := gitRunToLog(ctx, 45*time.Second, repoPath, gitFastSSHCommand, logW, "pull", "--ff-only", "--quiet"); err != nil {
 		return SyncResult{Status: StatusFailed, Name: name, Detail: "fast-forward pull failed"}
 	}
 	newShort, _ := gitOutput(ctx, 10*time.Second, repoPath, "", "rev-parse", "--short", "HEAD")

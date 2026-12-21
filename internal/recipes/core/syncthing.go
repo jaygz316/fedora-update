@@ -6,6 +6,7 @@ import (
 	"github.com/jaygz316/fedora-update/internal/execx"
 	"github.com/jaygz316/fedora-update/internal/install"
 	"github.com/jaygz316/fedora-update/internal/recipe"
+	"github.com/jaygz316/fedora-update/internal/recipes/util"
 )
 
 // Syncthing ensures Syncthing is installed, listening on 0.0.0.0:8384, firewall-allowed, and active.
@@ -32,7 +33,7 @@ func Syncthing() recipe.Recipe {
 
 			var cfgPath string
 			for _, p := range install.SyncthingConfigPaths(rc.HomeDir) {
-				if fileExists(p) {
+				if util.FileExists(p) {
 					cfgPath = p
 					break
 				}
@@ -43,7 +44,7 @@ func Syncthing() recipe.Recipe {
 					_ = rc.Exec.RunSilentLog(ctx, "syncthing", "--generate")
 				}
 				for _, p := range install.SyncthingConfigPaths(rc.HomeDir) {
-					if fileExists(p) {
+					if util.FileExists(p) {
 						cfgPath = p
 						break
 					}

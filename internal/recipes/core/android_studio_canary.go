@@ -10,6 +10,7 @@ import (
 	"github.com/jaygz316/fedora-update/internal/appswap"
 	"github.com/jaygz316/fedora-update/internal/proc"
 	"github.com/jaygz316/fedora-update/internal/recipe"
+	"github.com/jaygz316/fedora-update/internal/recipes/util"
 )
 
 // AndroidStudioCanary keeps Android Studio Preview (Canary) updated via atomic tarball swap.
@@ -18,7 +19,7 @@ func AndroidStudioCanary() recipe.Recipe {
 		Module:       "core",
 		Slug:         "android-studio-canary",
 		Title:        "Android Studio Latest Preview (Canary)",
-		RunningCheck: func() bool { return proc.IsRunning(proc.AndroidStudioPIDs) },
+		RunningCheck: func(s proc.Snapshot) bool { return len(proc.AndroidStudioPIDsFrom(s)) > 0 },
 		Run: func(ctx context.Context, rc *recipe.Context) error {
 			rc.Log.Step("Core: Android Studio Latest Preview (Canary)")
 			const studioDir = "/opt/android-studio-preview"
@@ -44,7 +45,7 @@ func AndroidStudioCanary() recipe.Recipe {
 				_ = os.MkdirAll(binDir, 0o755)
 
 				iconPath := filepath.Join(studioDir, "bin", "studio.svg")
-				if !fileExists(iconPath) && fileExists(filepath.Join(studioDir, "bin", "studio.png")) {
+				if !util.FileExists(iconPath) && util.FileExists(filepath.Join(studioDir, "bin", "studio.png")) {
 					iconPath = filepath.Join(studioDir, "bin", "studio.png")
 				}
 				studioBin := filepath.Join(studioDir, "bin", "studio.sh")
@@ -67,8 +68,8 @@ func AndroidStudioCanary() recipe.Recipe {
 				}
 			}
 
-			currentBuild := readTrimmed(filepath.Join(studioDir, "build.txt"))
-			currentVer := readTrimmed(filepath.Join(studioDir, ".version"))
+			currentBuild := util.ReadTrimmed(filepath.Join(studioDir, "build.txt"))
+			currentVer := util.ReadTrimmed(filepath.Join(studioDir, ".version"))
 
 			if rc.Opts.DryRun {
 				rc.Log.Info("[DRY-RUN] Would check Android Studio Canary metadata and update " + studioDir + " if newer.")
@@ -130,12 +131,4 @@ func AndroidStudioCanary() recipe.Recipe {
 			return nil
 		},
 	}
-}
-
-func readTrimmed(path string) string {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(b))
 }

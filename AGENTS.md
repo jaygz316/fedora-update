@@ -19,22 +19,23 @@ fedora-update/
 ├── .github/workflows/ci.yml    # Go CI: gofmt, vet, test -race, build, dry-run smoke checks
 └── internal/
     ├── cli/                    # Flag parsing (including update-all argv0, install, sync-agents) & usage
-    ├── env/                    # PATH/NVM enrichment, CleanColorEnv, passwordless sudo/polkit keepalive
+    ├── env/                    # PATH enrichment, pure-Go nvm.go resolver, CleanColorEnv, sudo/polkit keepalive
     ├── ui/                     # Thread-safe Logger, ANSI codes, log rotation (keep 10), TTYGuard (termios)
     ├── lock/                   # In-process + flock(2) Manager (RPM lock & per-repo git locks)
     ├── execx/                  # Command runner with dry-run, RPM auto-locking, line streaming, ExitCode
-    ├── proc/                   # Native /proc parser, PID matchers, ancestor guard, SafeStop, Restart
-    ├── netx/                   # FastDownload (aria2c -> net/http) & GitHub Releases (gh -> REST API)
-    ├── appswap/                # SyncTarApp (atomic staging/rollback) & SwapRPMApp (minimal-downtime RPM)
-    ├── gitsync/                # SafeRepoUpdate, locked FastForwardSync, Go SelfUpdatePreflight
-    ├── androidcanary/          # Pure Go Android Studio Canary HTML + updates.xml resolver
+    ├── proc/                   # Native /proc Snapshot + *From matchers, ancestor guard, SafeStop, Restart
+    ├── netx/                   # Shared pooled HTTP client, FastDownload (LogWriter), cached-gh GitHub API
+    ├── appswap/                # SyncTarApp, SwapRPMApp, and declarative SyncGitHubRPM
+    ├── gitsync/                # SafeRepoUpdate, locked FastForwardSync (LogWriter), Go SelfUpdatePreflight
+    ├── androidcanary/          # Pure Go Android Studio Canary HTML + updates.xml resolver (pooled client)
     ├── asar/                   # Pure Go Electron app.asar icon.png extractor
     ├── agentsync/              # Pure Go ~/.agents conflict cleanup, skills/rules/MCP sync, systemd watcher
     ├── restart/                # fwupdmgr JSON pending-reboot check & cancellable --restart countdown
     ├── install/                # Idempotent bootstrap (~/.local/bin symlinks, Syncthing 0.0.0.0:8384, watcher)
-    ├── recipe/                 # ModuleOrder, Recipe, SharedState, Selector (aliases/fzf/menu), OrderedStream Runner
-    └── recipes/                # All 49 isolated recipes + all.go canonical registry
+    ├── recipe/                 # ModuleOrder, Recipe (After gating, Snapshot check), Selector, double-buffered OrderedStream Runner
+    └── recipes/                # All 49 isolated recipes + all.go canonical registry + util/ shared helpers
         ├── all.go
+        ├── util/               # SemverRe, FileExists, IsExec, ReadTrimmed, ShortSHA, ContainsAny
         ├── core/               # 23 baseline fleet recipes
         ├── dnf/                # 4 DNF & KWin InputActions ABI rebuild recipes
         ├── flatpak/            # 2 Flatpak prune & rollback-safe update recipes
@@ -111,4 +112,4 @@ fedora-update/
 - **Build & install:** `make install` (builds `bin/update` and runs `./bin/update install`).
 - **Verify:** `make verify`.
 - **Provision a fresh node:** Clone `jaygz316/fedora-update` to `~/projects/update`, run `make install`, then run `update`.
-- **Run order:** `gitsync.SelfUpdatePreflight` (rebuilds & re-execs once with `FEDORA_UPDATE_REEXEC=1` if HEAD moves) -> core bootstrap (sequential) -> parallel module wave (`core | dnf | flatpak | snap | firmware | ai | dev | git | self`, RPM ops serialized by `lock.Manager`) -> `cleanup` (parallel except `reboot-check` last).
+- **Run order:** `gitsync.SelfUpdatePreflight` (rebuilds & re-execs once with `FEDORA_UPDATE_REEXEC=1` if HEAD moves) -> core bootstrap (concurrent with `After` dependency gating: `npm-global` after `node-lts`) -> parallel module wave (`core | dnf | flatpak | snap | firmware | ai | dev | git | self`, RPM ops serialized by `lock.Manager`) -> `cleanup` (parallel except `reboot-check` last).

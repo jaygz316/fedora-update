@@ -12,6 +12,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/jaygz316/fedora-update/internal/cli"
+	"github.com/jaygz316/fedora-update/internal/proc"
 	"github.com/jaygz316/fedora-update/internal/ui"
 )
 
@@ -109,42 +110,37 @@ func ResolveForceTargets(recipes []Recipe, targets []string) map[string]bool {
 
 // SelectInteractively displays a tiered list ([RUNNING], [idle], [recipe]) using fzf or numbered prompt.
 func SelectInteractively(recipes []Recipe, in io.Reader, out io.Writer) (map[string]bool, error) {
-	var running, idle, other []Recipe
+	type entry struct {
+		recipe Recipe
+		badge  string
+	}
+	snap := proc.TakeSnapshot()
+	var running, idle, other []entry
 	for _, mod := range ModuleOrder {
 		for _, r := range recipes {
 			if r.Module != mod.Key {
 				continue
 			}
 			if r.RunningCheck != nil {
-				if r.RunningCheck() {
-					running = append(running, r)
+				if r.RunningCheck(snap) {
+					running = append(running, entry{recipe: r, badge: ui.Yellow + "[RUNNING]" + ui.Reset})
 				} else {
-					idle = append(idle, r)
+					idle = append(idle, entry{recipe: r, badge: ui.Green + "[idle]   " + ui.Reset})
 				}
 			} else {
-				other = append(other, r)
+				other = append(other, entry{recipe: r, badge: ui.Cyan + "[recipe] " + ui.Reset})
 			}
 		}
 	}
 
-	all := make([]Recipe, 0, len(running)+len(idle)+len(other))
+	all := make([]entry, 0, len(running)+len(idle)+len(other))
 	all = append(all, running...)
 	all = append(all, idle...)
 	all = append(all, other...)
 
 	lines := make([]string, len(all))
-	for i, r := range all {
-		var badge string
-		if r.RunningCheck != nil {
-			if r.RunningCheck() {
-				badge = ui.Yellow + "[RUNNING]" + ui.Reset
-			} else {
-				badge = ui.Green + "[idle]   " + ui.Reset
-			}
-		} else {
-			badge = ui.Cyan + "[recipe] " + ui.Reset
-		}
-		lines[i] = fmt.Sprintf("%2d) %-44s %s  (%s)", i+1, r.Title, badge, r.ID())
+	for i, e := range all {
+		lines[i] = fmt.Sprintf("%2d) %-44s %s  (%s)", i+1, e.recipe.Title, e.badge, e.recipe.ID())
 	}
 
 	selected := make(map[string]bool)
@@ -179,7 +175,7 @@ func SelectInteractively(recipes []Recipe, in io.Reader, out io.Writer) (map[str
 				}
 				n, err := strconv.Atoi(strings.TrimSpace(idxStr))
 				if err == nil && n >= 1 && n <= len(all) {
-					selected[all[n-1].ID()] = true
+					selected[all[n-1].recipe.ID()] = true
 				}
 			}
 			return selected, nil
@@ -214,7 +210,7 @@ func SelectInteractively(recipes []Recipe, in io.Reader, out io.Writer) (map[str
 			continue
 		}
 		if n, err := strconv.Atoi(tok); err == nil && n >= 1 && n <= len(all) {
-			selected[all[n-1].ID()] = true
+			selected[all[n-1].recipe.ID()] = true
 		} else {
 			queries = append(queries, tok)
 		}

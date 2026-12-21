@@ -11,6 +11,7 @@ import (
 	"github.com/jaygz316/fedora-update/internal/execx"
 	"github.com/jaygz316/fedora-update/internal/gitsync"
 	"github.com/jaygz316/fedora-update/internal/recipe"
+	"github.com/jaygz316/fedora-update/internal/recipes/util"
 )
 
 // Docs synchronizes ~/.hermes/hermes-agent and updates its editable venv when HEAD changes.
@@ -44,9 +45,9 @@ func Docs() recipe.Recipe {
 					vpip := filepath.Join(venvDir, "bin", "pip")
 					cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 					defer cancel()
-					if _, hasUV := execx.LookPath("uv"); hasUV && isExec(vpy) {
+					if _, hasUV := execx.LookPath("uv"); hasUV && util.IsExec(vpy) {
 						_, _ = rc.Exec.Output(cctx, "uv", "pip", "install", "--python", vpy, "--upgrade", "-e", hermes)
-					} else if isExec(vpip) {
+					} else if util.IsExec(vpip) {
 						_, _ = rc.Exec.Output(cctx, vpip, "install", "--upgrade", "-e", hermes)
 					}
 				}
@@ -55,9 +56,4 @@ func Docs() recipe.Recipe {
 			return nil
 		},
 	}
-}
-
-func isExec(p string) bool {
-	fi, err := os.Stat(p)
-	return err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0
 }

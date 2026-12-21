@@ -70,7 +70,7 @@ func SelfUpdatePreflight(ctx context.Context, opts cli.Options, repoDir string, 
 	if err != nil || upstream == "" {
 		return false
 	}
-	if err := gitRunToLog(ctx, 20*time.Second, repoDir, gitFastSSHCommand, "", "fetch", "--quiet", "origin"); err != nil {
+	if err := gitRunToLog(ctx, 20*time.Second, repoDir, gitFastSSHCommand, log.LogWriter(), "fetch", "--quiet", "origin"); err != nil {
 		log.Warn("Could not fetch origin for fedora-update (offline or unreachable); continuing with local copy.")
 		return false
 	}
@@ -82,7 +82,7 @@ func SelfUpdatePreflight(ctx context.Context, opts cli.Options, repoDir string, 
 	}
 
 	oldShort, _ := gitOutput(ctx, 10*time.Second, repoDir, "", "rev-parse", "--short", "HEAD")
-	if err := gitRunToLog(ctx, 30*time.Second, repoDir, gitFastSSHCommand, "", "pull", "--rebase", "--autostash", "--quiet"); err != nil {
+	if err := gitRunToLog(ctx, 30*time.Second, repoDir, gitFastSSHCommand, log.LogWriter(), "pull", "--rebase", "--autostash", "--quiet"); err != nil {
 		log.Warn("Pre-flight pull failed for fedora-update; continuing with local copy.")
 		return false
 	}

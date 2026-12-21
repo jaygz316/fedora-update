@@ -1,14 +1,18 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"strings"
+	"sync"
 
 	"github.com/jaygz316/fedora-update/internal/execx"
 	"github.com/jaygz316/fedora-update/internal/recipe"
+	"github.com/jaygz316/fedora-update/internal/ui"
 )
 
-// PythonCLISuite keeps baseline uv CLI tools and user Python libraries current.
+// PythonCLISuite keeps baseline uv CLI tools and user Python libraries current,
+// running upgrades concurrently and batching pip calls into a single invocation.
 func PythonCLISuite() recipe.Recipe {
 	return recipe.Recipe{
 		Module: "core",
@@ -20,33 +24,66 @@ func PythonCLISuite() recipe.Recipe {
 
 			if _, ok := execx.LookPath("uv"); ok {
 				rc.Log.Step("Core: Python CLI Utilities Suite")
-				rc.Log.Action("Checking and upgrading uv-managed CLI tools...")
-				_ = rc.Exec.RunSilentLog(ctx, "uv", "tool", "upgrade", "--all")
+				rc.Log.Action("Checking and upgrading uv-managed CLI tools & user Python libraries...")
+
+				// Run uv tool upgrade --all and pip user-lib upgrade concurrently.
+				var pipBuf bytes.Buffer
+				var wg sync.WaitGroup
+				wg.Add(2)
+				go func() {
+					defer wg.Done()
+					_ = rc.Exec.RunSilentLog(ctx, "uv", "tool", "upgrade", "--all")
+				}()
+				go func() {
+					defer wg.Done()
+					if rc.Opts.DryRun {
+						return
+					}
+					args := append([]string{"-m", "pip", "install", "--user", "--upgrade"}, userLibs...)
+					_, _ = rc.Exec.StreamLines(ctx, "python3", args, nil, func(line string) {
+						if strings.Contains(line, "Successfully installed") || strings.Contains(line, "Downloading") {
+							pipBuf.WriteString("  " + ui.Cyan + "--> " + line + ui.Reset + "\n")
+						}
+					})
+				}()
+				wg.Wait()
+
 				installedBytes, _ := rc.Exec.Output(ctx, "uv", "tool", "list", "--color", "never")
-				installedLines := strings.Split(string(installedBytes), "\n")
 				installed := make(map[string]bool)
-				for _, line := range installedLines {
+				for _, line := range strings.Split(string(installedBytes), "\n") {
 					fields := strings.Fields(line)
 					if len(fields) > 0 {
 						installed[fields[0]] = true
 					}
 				}
-				for i, tool := range cliTools {
+
+				var missing []string
+				for _, tool := range cliTools {
 					if !installed[tool] {
-						rc.Log.Substep(i+1, len(cliTools), "Installing missing "+tool+" via uv...")
-						_ = rc.Exec.RunSilentLog(ctx, "uv", "tool", "install", "--force", tool)
+						missing = append(missing, tool)
 					}
 				}
+				if len(missing) > 0 {
+					sem := make(chan struct{}, 4)
+					var mwg sync.WaitGroup
+					for i, tool := range missing {
+						rc.Log.Substep(i+1, len(missing), "Installing missing "+tool+" via uv...")
+						mwg.Add(1)
+						go func(t string) {
+							defer mwg.Done()
+							sem <- struct{}{}
+							defer func() { <-sem }()
+							_ = rc.Exec.RunSilentLog(ctx, "uv", "tool", "install", "--force", t)
+						}(tool)
+					}
+					mwg.Wait()
+				}
+
 				rc.Log.Action("Verifying user Python libraries (" + strings.Join(userLibs, " ") + ")...")
 				if rc.Opts.DryRun {
 					rc.Log.DryRun("Would run: python3 -m pip install --user --upgrade " + strings.Join(userLibs, " "))
-				} else {
-					args := append([]string{"-m", "pip", "install", "--user", "--upgrade"}, userLibs...)
-					_, _ = rc.Exec.StreamLines(ctx, "python3", args, nil, func(line string) {
-						if strings.Contains(line, "Successfully installed") || strings.Contains(line, "Downloading") {
-							rc.Log.Printf("  %s--> %s%s\n", "\033[0;36m", line, "\033[0m")
-						}
-					})
+				} else if pipBuf.Len() > 0 {
+					rc.Log.Print(pipBuf.String())
 				}
 				rc.Log.Ok("Python CLI utilities synchronized.")
 				return nil
@@ -54,12 +91,10 @@ func PythonCLISuite() recipe.Recipe {
 
 			if _, err := rc.Exec.Output(ctx, "python3", "-c", "import pip"); err == nil {
 				rc.Log.Step("Core: Python CLI Utilities Suite")
-				rc.Log.Action("Checking Python CLI tools via pip...")
 				all := append(append([]string(nil), cliTools...), userLibs...)
-				for i, tool := range all {
-					rc.Log.Substep(i+1, len(all), "Verifying "+tool+"...")
-					_ = rc.Exec.RunSilentLog(ctx, "python3", "-m", "pip", "install", "--user", "--upgrade", tool)
-				}
+				rc.Log.Action("Upgrading Python CLI tools & libraries via single pip invocation...")
+				args := append([]string{"-m", "pip", "install", "--user", "--upgrade"}, all...)
+				_ = rc.Exec.RunSilentLog(ctx, "python3", args...)
 				rc.Log.Ok("Python CLI utilities synced via pip.")
 				return nil
 			}

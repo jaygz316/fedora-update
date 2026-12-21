@@ -14,7 +14,7 @@ func VSCodeExtensions() recipe.Recipe {
 		Module:       "dev",
 		Slug:         "vscode-extensions",
 		Title:        "Visual Studio Code extensions",
-		RunningCheck: func() bool { return proc.IsRunning(proc.VSCodePIDs) },
+		RunningCheck: func(s proc.Snapshot) bool { return len(proc.VSCodePIDsFrom(s)) > 0 },
 		Run: func(ctx context.Context, rc *recipe.Context) error {
 			if _, ok := execx.LookPath("code"); !ok {
 				rc.Log.SkipStep("Visual Studio Code", "not installed")

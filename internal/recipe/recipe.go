@@ -9,6 +9,7 @@ import (
 	"github.com/jaygz316/fedora-update/internal/cli"
 	"github.com/jaygz316/fedora-update/internal/execx"
 	"github.com/jaygz316/fedora-update/internal/lock"
+	"github.com/jaygz316/fedora-update/internal/proc"
 	"github.com/jaygz316/fedora-update/internal/ui"
 )
 
@@ -67,9 +68,10 @@ type Recipe struct {
 	Slug         string
 	Title        string
 	Bootstrap    bool
+	After        string // Optional slug dependency within the bootstrap wave.
 	RunLast      bool
 	RequireTrim  bool
-	RunningCheck func() bool
+	RunningCheck func(proc.Snapshot) bool
 	Run          func(ctx context.Context, rc *Context) error
 }
 

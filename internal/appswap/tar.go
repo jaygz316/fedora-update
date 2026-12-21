@@ -80,7 +80,7 @@ func SyncTarApp(ctx context.Context, p TarParams) error {
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
 	archiveFile := filepath.Join(tmpDir, "app.tar.gz")
-	if err := netx.FastDownload(ctx, p.LogFilePath, p.DownloadURL, archiveFile); err != nil {
+	if err := netx.FastDownload(ctx, log.LogWriter(), p.DownloadURL, archiveFile); err != nil {
 		log.Warn(fmt.Sprintf("Failed to download %s archive from %s", p.AppName, p.DownloadURL))
 		runLauncher()
 		return err

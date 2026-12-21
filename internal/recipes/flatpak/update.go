@@ -3,6 +3,7 @@ package flatpak
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jaygz316/fedora-update/internal/execx"
@@ -38,11 +39,39 @@ func Update() recipe.Recipe {
 	}
 }
 
+type flatpakApp struct {
+	app    string
+	origin string
+	inst   string
+}
+
+type maskAction struct {
+	app    string
+	inst   string
+	action string // "", "mask", "unmask"
+}
+
 func maskDowngradedFlatpaks(ctx context.Context, rc *recipe.Context) {
 	out, err := rc.Exec.Output(ctx, "flatpak", "list", "--app", "--columns=application,origin,installation")
 	if err != nil {
 		return
 	}
+	var apps []flatpakApp
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[0] == "" || fields[1] == "" {
+			continue
+		}
+		inst := ""
+		if len(fields) >= 3 {
+			inst = fields[2]
+		}
+		apps = append(apps, flatpakApp{app: fields[0], origin: fields[1], inst: inst})
+	}
+	if len(apps) == 0 {
+		return
+	}
+
 	arch := rc.Arch
 	switch arch {
 	case "amd64":
@@ -51,49 +80,88 @@ func maskDowngradedFlatpaks(ctx context.Context, rc *recipe.Context) {
 		arch = "aarch64"
 	}
 
-	for _, line := range strings.Split(string(out), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-		app, origin := fields[0], fields[1]
-		inst := ""
-		if len(fields) >= 3 {
-			inst = fields[2]
-		}
-		if app == "" || origin == "" {
+	// Fetch mask lists once per installation scope concurrently.
+	var sysMasked, userMasked string
+	var mwg sync.WaitGroup
+	mwg.Add(2)
+	go func() {
+		defer mwg.Done()
+		b, _ := rc.Exec.Output(ctx, "flatpak", "mask")
+		sysMasked = string(b)
+	}()
+	go func() {
+		defer mwg.Done()
+		b, _ := rc.Exec.Output(ctx, "flatpak", "mask", "--user")
+		userMasked = string(b)
+	}()
+	mwg.Wait()
+
+	// Fan out read-only info + remote-info checks across 8 workers.
+	decisions := make([]maskAction, len(apps))
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i, a := range apps {
+		wg.Add(1)
+		go func(idx int, fa flatpakApp) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			infoArgs := []string{"info"}
+			masked := sysMasked
+			if fa.inst == "user" {
+				infoArgs = append(infoArgs, "--user")
+				masked = userMasked
+			} else if fa.inst != "" {
+				infoArgs = append(infoArgs, "--"+fa.inst)
+			}
+
+			var localB, remoteB []byte
+			var iwg sync.WaitGroup
+			iwg.Add(2)
+			go func() {
+				defer iwg.Done()
+				localB, _ = rc.Exec.Output(ctx, "flatpak", append(infoArgs, fa.app)...)
+			}()
+			go func() {
+				defer iwg.Done()
+				remoteB, _ = rc.Exec.Output(ctx, "flatpak", "remote-info", fa.origin, "app/"+fa.app+"/"+arch+"/master")
+			}()
+			iwg.Wait()
+
+			lts := parseFlatpakDate(string(localB))
+			rts := parseFlatpakDate(string(remoteB))
+			if lts.IsZero() || rts.IsZero() {
+				return
+			}
+			if strings.Contains(masked, fa.app) {
+				if rts.After(lts) {
+					decisions[idx] = maskAction{app: fa.app, inst: fa.inst, action: "unmask"}
+				}
+				return
+			}
+			if lts.After(rts) {
+				decisions[idx] = maskAction{app: fa.app, inst: fa.inst, action: "mask"}
+			}
+		}(i, a)
+	}
+	wg.Wait()
+
+	// Apply mask mutations sequentially in deterministic order.
+	for _, d := range decisions {
+		if d.action == "" {
 			continue
 		}
 		maskArgs := []string{"mask"}
-		infoArgs := []string{"info"}
-		if inst == "user" {
+		if d.inst == "user" {
 			maskArgs = append(maskArgs, "--user")
-			infoArgs = append(infoArgs, "--user")
-		} else if inst != "" {
-			infoArgs = append(infoArgs, "--"+inst)
 		}
-		maskedB, _ := rc.Exec.Output(ctx, "flatpak", maskArgs...)
-		masked := string(maskedB)
-
-		localB, _ := rc.Exec.Output(ctx, "flatpak", append(infoArgs, app)...)
-		remoteB, _ := rc.Exec.Output(ctx, "flatpak", "remote-info", origin, "app/"+app+"/"+arch+"/master")
-		lts := parseFlatpakDate(string(localB))
-		rts := parseFlatpakDate(string(remoteB))
-		if lts.IsZero() || rts.IsZero() {
-			continue
-		}
-		if strings.Contains(masked, app) {
-			if rts.After(lts) {
-				rc.Log.Info("Newer " + app + " upstream; unmasking...")
-				rmArgs := append(append([]string(nil), maskArgs...), "--remove", app)
-				_, _ = rc.Exec.Output(ctx, "flatpak", rmArgs...)
-			}
-			continue
-		}
-		if lts.After(rts) {
-			rc.Log.Info("Remote rollback for " + app + " detected; masking...")
-			addArgs := append(append([]string(nil), maskArgs...), app)
-			_, _ = rc.Exec.Output(ctx, "flatpak", addArgs...)
+		if d.action == "unmask" {
+			rc.Log.Info("Newer " + d.app + " upstream; unmasking...")
+			_, _ = rc.Exec.Output(ctx, "flatpak", append(maskArgs, "--remove", d.app)...)
+		} else {
+			rc.Log.Info("Remote rollback for " + d.app + " detected; masking...")
+			_, _ = rc.Exec.Output(ctx, "flatpak", append(maskArgs, d.app)...)
 		}
 	}
 }

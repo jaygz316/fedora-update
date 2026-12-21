@@ -9,6 +9,7 @@ import (
 	"github.com/jaygz316/fedora-update/internal/netx"
 	"github.com/jaygz316/fedora-update/internal/proc"
 	"github.com/jaygz316/fedora-update/internal/recipe"
+	"github.com/jaygz316/fedora-update/internal/recipes/util"
 )
 
 type herdrLatest struct {
@@ -21,7 +22,7 @@ func HerdrCLI() recipe.Recipe {
 		Module:       "core",
 		Slug:         "herdr-cli",
 		Title:        "Herdr CLI",
-		RunningCheck: func() bool { return proc.IsRunning(func() []int { return proc.CLIPIDs("herdr") }) },
+		RunningCheck: func(s proc.Snapshot) bool { return len(proc.CLIPIDsFrom(s, "herdr")) > 0 },
 		Run: func(ctx context.Context, rc *recipe.Context) error {
 			rc.Log.Step("Core: Herdr CLI")
 			if _, ok := execx.LookPath("herdr"); !ok {
@@ -40,13 +41,13 @@ func HerdrCLI() recipe.Recipe {
 			}
 
 			cvOut, _ := rc.Exec.CombinedOutput(ctx, "herdr", "--version")
-			cv := reSemver.FindString(string(cvOut))
+			cv := util.SemverRe.FindString(string(cvOut))
 			lv := ""
 			if !rc.Opts.DryRun {
 				if body, err := netx.HTTPGetBytes(ctx, "https://herdr.dev/latest.json", 3*time.Second, nil); err == nil {
 					var hl herdrLatest
 					if json.Unmarshal(body, &hl) == nil {
-						lv = reSemver.FindString(hl.Version)
+						lv = util.SemverRe.FindString(hl.Version)
 					}
 				}
 			}

@@ -13,6 +13,7 @@ import (
 	"github.com/jaygz316/fedora-update/internal/execx"
 	"github.com/jaygz316/fedora-update/internal/netx"
 	"github.com/jaygz316/fedora-update/internal/recipe"
+	"github.com/jaygz316/fedora-update/internal/recipes/util"
 	"github.com/jaygz316/fedora-update/internal/ui"
 )
 
@@ -107,7 +108,7 @@ func InputActions() recipe.Recipe {
 						remoteSHA := remoteSHAs[i]
 						if remoteSHA != "" && localSHA != remoteSHA {
 							needRebuild = true
-							reason = fmt.Sprintf("upstream update in %s (%s -> %s)", r, short(localSHA), short(remoteSHA))
+							reason = fmt.Sprintf("upstream update in %s (%s -> %s)", r, util.ShortSHA(localSHA), util.ShortSHA(remoteSHA))
 							break
 						}
 					}
@@ -142,9 +143,9 @@ func InputActions() recipe.Recipe {
 				code, _ := rc.Exec.StreamLines(ctx, tmpPath, []string{"--ctl", "--kwin", "--overlay", "--latest"}, env, func(line string) {
 					rc.Log.LogOnly(line + "\n")
 					switch {
-					case containsAny(line, "Built target ", "-- Installing:", "Install the project"):
+					case util.ContainsAny(line, "Built target ", "-- Installing:", "Install the project"):
 						rc.Log.Printf("  %s-->%s %s\n", ui.Cyan, ui.Reset, line)
-					case containsAny(line, "CMake Error", "error:", "fatal:", "FAILED:"):
+					case util.ContainsAny(line, "CMake Error", "error:", "fatal:", "FAILED:"):
 						rc.Log.Printf("  %s%s%s\n", ui.Red, line, ui.Reset)
 					}
 				})
@@ -221,11 +222,4 @@ func scanKWinABI(soPath string) string {
 		return ""
 	}
 	return string(m[1])
-}
-
-func short(s string) string {
-	if len(s) > 7 {
-		return s[:7]
-	}
-	return s
 }

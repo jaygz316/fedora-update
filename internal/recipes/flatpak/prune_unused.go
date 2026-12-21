@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/jaygz316/fedora-update/internal/execx"
 	"github.com/jaygz316/fedora-update/internal/recipe"
@@ -46,11 +47,22 @@ func PruneUnused() recipe.Recipe {
 	}
 }
 
+type splitMigration struct {
+	app      string
+	rt       string
+	rtOrigin string
+}
+
 func reconcileSplitRuntimes(ctx context.Context, rc *recipe.Context) {
 	out, err := rc.Exec.Output(ctx, "flatpak", "list", "--user", "--app", "--columns=application,runtime,origin")
 	if err != nil || len(out) == 0 {
 		return
 	}
+
+	type userApp struct {
+		app, rt, origin string
+	}
+	var apps []userApp
 	for _, line := range strings.Split(string(out), "\n") {
 		cols := strings.Split(line, "\t")
 		if len(cols) < 2 {
@@ -65,21 +77,47 @@ func reconcileSplitRuntimes(ctx context.Context, rc *recipe.Context) {
 		if app == "" || rt == "" {
 			continue
 		}
-		if _, err := rc.Exec.Output(ctx, "flatpak", "info", "--user", "runtime/"+rt); err == nil {
+		apps = append(apps, userApp{app: app, rt: rt, origin: origin})
+	}
+	if len(apps) == 0 {
+		return
+	}
+
+	// Fan out read-only checks across 8 workers.
+	migrations := make([]*splitMigration, len(apps))
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i, ua := range apps {
+		wg.Add(1)
+		go func(idx int, ua userApp) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if _, err := rc.Exec.Output(ctx, "flatpak", "info", "--user", "runtime/"+ua.rt); err == nil {
+				return
+			}
+			if _, err := rc.Exec.Output(ctx, "flatpak", "info", "--system", "runtime/"+ua.rt); err != nil {
+				return
+			}
+			rtOriginB, _ := rc.Exec.Output(ctx, "flatpak", "info", "--system", "--show-origin", "runtime/"+ua.rt)
+			rtOrigin := strings.TrimSpace(string(rtOriginB))
+			if rtOrigin == "" {
+				rtOrigin = ua.origin
+			}
+			if rtOrigin == "" {
+				rtOrigin = "flathub"
+			}
+			migrations[idx] = &splitMigration{app: ua.app, rt: ua.rt, rtOrigin: rtOrigin}
+		}(i, ua)
+	}
+	wg.Wait()
+
+	// Apply migrations sequentially in deterministic order.
+	for _, m := range migrations {
+		if m == nil {
 			continue
 		}
-		if _, err := rc.Exec.Output(ctx, "flatpak", "info", "--system", "runtime/"+rt); err != nil {
-			continue
-		}
-		rtOriginB, _ := rc.Exec.Output(ctx, "flatpak", "info", "--system", "--show-origin", "runtime/"+rt)
-		rtOrigin := strings.TrimSpace(string(rtOriginB))
-		if rtOrigin == "" {
-			rtOrigin = origin
-		}
-		if rtOrigin == "" {
-			rtOrigin = "flathub"
-		}
-		rc.Log.Info("User app " + app + " uses system-only runtime " + rt + "; migrating runtime to user installation...")
-		_ = rc.Exec.RunOrDry(ctx, "flatpak", "install", "--user", "-y", rtOrigin, "runtime/"+rt)
+		rc.Log.Info("User app " + m.app + " uses system-only runtime " + m.rt + "; migrating runtime to user installation...")
+		_ = rc.Exec.RunOrDry(ctx, "flatpak", "install", "--user", "-y", m.rtOrigin, "runtime/"+m.rt)
 	}
 }
