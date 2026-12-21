@@ -1,4 +1,7 @@
+bin/
+/update
+/update-all
 *.log
 *.bak
 .DS_Store
-__pycache__/
+coverage.out
