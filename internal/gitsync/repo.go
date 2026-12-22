@@ -3,6 +3,7 @@ package gitsync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -18,6 +19,8 @@ import (
 
 const gitSSHCommand = "ssh -o BatchMode=yes -o ConnectTimeout=15"
 const gitFastSSHCommand = "ssh -o BatchMode=yes -o ConnectTimeout=10"
+
+var safeRepoFetchTimeout = 120 * time.Second
 
 // SyncStatus classifies the result of FastForwardSync.
 type SyncStatus string
@@ -69,7 +72,26 @@ func gitRunToLog(ctx context.Context, timeout time.Duration, dir, sshCmd string,
 	}
 	cmd.Stdout = logW
 	cmd.Stderr = logW
-	return cmd.Run()
+	err := cmd.Run()
+	if err != nil && cctx.Err() != nil {
+		return fmt.Errorf("git %s: %w", strings.Join(args, " "), cctx.Err())
+	}
+	return err
+}
+
+func trackedFetchArgs(ctx context.Context, repoPath string) []string {
+	branch, _ := gitOutput(ctx, 10*time.Second, repoPath, "", "symbolic-ref", "--short", "HEAD")
+	if branch != "" {
+		remote, _ := gitOutput(ctx, 10*time.Second, repoPath, "", "config", "--get", "branch."+branch+".remote")
+		mergeRef, _ := gitOutput(ctx, 10*time.Second, repoPath, "", "config", "--get", "branch."+branch+".merge")
+		if remote != "" && strings.HasPrefix(mergeRef, "refs/heads/") {
+			return []string{"fetch", "--no-tags", remote, strings.TrimPrefix(mergeRef, "refs/heads/")}
+		}
+		if remote != "" {
+			return []string{"fetch", "--no-tags", "--prune", remote}
+		}
+	}
+	return []string{"fetch", "--all", "--no-tags", "--prune"}
 }
 
 // SafeRepoUpdate mirrors lib/apps.sh:safe_git_repo_update (dirty check, upstream check, fetch, rebase --autostash).
@@ -102,8 +124,13 @@ func SafeRepoUpdate(ctx context.Context, log *ui.Logger, repoPath string, dryRun
 	}
 
 	log.Action("Fetching upstream for " + name + "...")
-	if err := gitRunToLog(ctx, 45*time.Second, repoPath, gitSSHCommand, log.LogWriter(), "fetch", "--all", "--prune"); err != nil {
-		log.Warn("Fetch timed out for " + name + ".")
+	fetchArgs := trackedFetchArgs(ctx, repoPath)
+	if err := gitRunToLog(ctx, safeRepoFetchTimeout, repoPath, gitSSHCommand, log.LogWriter(), fetchArgs...); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			log.Warn(fmt.Sprintf("Fetch timed out for %s after %s.", name, safeRepoFetchTimeout))
+		} else {
+			log.Warn(fmt.Sprintf("Fetch failed for %s (%v).", name, err))
+		}
 		return
 	}
 	localC, _ := gitOutput(ctx, 10*time.Second, repoPath, "", "rev-parse", "HEAD")
@@ -140,7 +167,11 @@ func FastForwardSync(ctx context.Context, locks *lock.Manager, logW io.Writer, r
 		return SyncResult{Status: StatusSkipNoUpstream, Name: name}
 	}
 	if err := gitRunToLog(ctx, 30*time.Second, repoPath, gitFastSSHCommand, logW, "fetch", "--quiet"); err != nil {
-		return SyncResult{Status: StatusFailed, Name: name, Detail: "fetch failed"}
+		detail := "fetch failed"
+		if errors.Is(err, context.DeadlineExceeded) {
+			detail = "fetch timed out"
+		}
+		return SyncResult{Status: StatusFailed, Name: name, Detail: detail}
 	}
 	ahead, behind := AheadBehind(ctx, repoPath)
 	switch {
