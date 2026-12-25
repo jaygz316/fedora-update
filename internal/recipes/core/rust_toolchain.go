@@ -47,8 +47,15 @@ func RustToolchain() recipe.Recipe {
 				if rc.Opts.DryRun {
 					rc.Log.DryRun("Would run: rustup update")
 				} else {
+					rc.Log.Action("Checking Rust toolchains (rustup update)...")
 					_, _ = rc.Exec.StreamLines(ctx, "rustup", []string{"update"}, nil, func(line string) {
 						rc.Log.LogOnly(line + "\n")
+						trimmed := strings.TrimSpace(line)
+						low := strings.ToLower(trimmed)
+						if strings.Contains(low, "syncing") || strings.Contains(low, "downloading") || strings.Contains(low, "installing") ||
+							strings.Contains(low, "installed") || strings.Contains(low, "updated") || strings.Contains(low, "unchanged") {
+							rc.Log.Progress(trimmed)
+						}
 						if strings.Contains(line, "installed") || strings.Contains(line, "updated") || strings.Contains(line, "unchanged") {
 							rc.Log.Print("  " + line + "\n")
 						}

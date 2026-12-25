@@ -90,3 +90,29 @@ func TestInitLogFileRotation(t *testing.T) {
 		t.Fatalf("got %d rotated log files, want %d", count, keepLogFiles)
 	}
 }
+
+func TestLoggerProgressHookOnly(t *testing.T) {
+	var termBuf, logBuf bytes.Buffer
+	l := NewLogger(&termBuf, &logBuf)
+
+	var gotKind LogEventKind
+	var gotMsg string
+	called := false
+	l.SetHook(func(kind LogEventKind, msg string) {
+		called = true
+		gotKind = kind
+		gotMsg = msg
+	})
+
+	l.Progress("Downloading [1/10] foo")
+
+	if !called {
+		t.Fatal("expected Progress to invoke LogHook")
+	}
+	if gotKind != LogProgress || gotMsg != "Downloading [1/10] foo" {
+		t.Fatalf("hook got (%v, %q), want (%v, %q)", gotKind, gotMsg, LogProgress, "Downloading [1/10] foo")
+	}
+	if termBuf.Len() != 0 || logBuf.Len() != 0 {
+		t.Fatalf("expected no terminal/log output, got term=%q log=%q", termBuf.String(), logBuf.String())
+	}
+}

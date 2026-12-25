@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"sync/atomic"
 
 	"github.com/jaygz316/fedora-update/internal/gitsync"
 	"github.com/jaygz316/fedora-update/internal/recipe"
@@ -61,6 +62,7 @@ func ProjectsSync() recipe.Recipe {
 			rc.Log.Action(fmt.Sprintf("Syncing %d repositories in ~/projects (max 12 concurrent)...", len(repos)))
 			results := make([]gitsync.SyncResult, len(repos))
 			sem := make(chan struct{}, 12)
+			var done atomic.Int32
 			var wg sync.WaitGroup
 			for i, r := range repos {
 				wg.Add(1)
@@ -68,7 +70,9 @@ func ProjectsSync() recipe.Recipe {
 					defer wg.Done()
 					sem <- struct{}{}
 					defer func() { <-sem }()
-					results[idx] = gitsync.FastForwardSync(ctx, rc.Locks, rc.Log.LogWriter(), repoPath)
+					res := gitsync.FastForwardSync(ctx, rc.Locks, rc.Log.LogWriter(), repoPath)
+					results[idx] = res
+					rc.Log.Progress(fmt.Sprintf("Synced %d/%d: %s", done.Add(1), len(repos), res.Name))
 				}(i, r)
 			}
 			wg.Wait()

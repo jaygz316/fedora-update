@@ -177,6 +177,7 @@ func (r *Runner) StreamLines(ctx context.Context, name string, args []string, en
 			defer close(done)
 			scanner := bufio.NewScanner(pr)
 			scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+			scanner.Split(splitCRLFOrCR())
 			for scanner.Scan() {
 				fn(scanner.Text())
 			}
@@ -218,4 +219,43 @@ func ExitCode(err error) int {
 		return ee.ExitCode()
 	}
 	return -1
+}
+
+// splitCRLFOrCR splits tokens on \r\n, \n, or standalone \r so carriage-return
+// progress updates stream immediately without creating empty lines for split \r\n.
+func splitCRLFOrCR() bufio.SplitFunc {
+	lastWasCR := false
+	return func(data []byte, atEOF bool) (advance int, token []byte, err error) {
+		if lastWasCR && len(data) > 0 {
+			lastWasCR = false
+			if data[0] == '\n' {
+				return 1, nil, nil
+			}
+		}
+		if atEOF && len(data) == 0 {
+			return 0, nil, nil
+		}
+		for i, b := range data {
+			if b == '\n' {
+				return i + 1, data[:i], nil
+			}
+			if b == '\r' {
+				if i+1 < len(data) {
+					if data[i+1] == '\n' {
+						return i + 2, data[:i], nil
+					}
+					return i + 1, data[:i], nil
+				}
+				if atEOF {
+					return i + 1, data[:i], nil
+				}
+				lastWasCR = true
+				return i + 1, data[:i], nil
+			}
+		}
+		if atEOF {
+			return len(data), data, nil
+		}
+		return 0, nil, nil
+	}
 }

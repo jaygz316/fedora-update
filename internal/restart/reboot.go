@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -87,8 +88,68 @@ func isYesKey(b byte) bool {
 	return b == 'y' || b == 'Y'
 }
 
-// HandlePostUpdate runs automatic countdown reboot (--restart) or prompts interactively
-// when a reboot is required after a non-dry-run update.
+func isCloseKey(b byte) bool {
+	return b == '\r' || b == '\n' || b == 3 || b == 4
+}
+
+func isInteractiveTerminal() bool {
+	if os.Getenv("CI") != "" || os.Getenv("UPDATE_NO_PAUSE") == "1" {
+		return false
+	}
+	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+}
+
+func waitForEnter(ctx context.Context, r io.Reader) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	done := make(chan bool, 1)
+	go func() {
+		var buf [1]byte
+		for {
+			n, err := r.Read(buf[:])
+			if n > 0 && isCloseKey(buf[0]) {
+				done <- true
+				return
+			}
+			if err != nil {
+				done <- false
+				return
+			}
+		}
+	}()
+	select {
+	case <-ctx.Done():
+		return false
+	case ok := <-done:
+		return ok
+	}
+}
+
+// WaitToCloseWindow prompts the user to press Enter on interactive terminals
+// (unless CI is set or UPDATE_NO_PAUSE=1) so terminal windows stay open until dismissed.
+func WaitToCloseWindow(ctx context.Context, log *ui.Logger, prefix string) {
+	if !isInteractiveTerminal() {
+		return
+	}
+	tty, closeTTY := openInteractiveTTY()
+	if tty == nil {
+		return
+	}
+	defer closeTTY()
+
+	oldState, err := term.MakeRaw(int(tty.Fd()))
+	if err == nil {
+		defer func() { _ = term.Restore(int(tty.Fd()), oldState) }()
+	}
+
+	log.Printf("\n  %s%sPress Enter to close this window...%s ", prefix, ui.Bold, ui.Reset)
+	_ = waitForEnter(ctx, tty)
+	log.Printf("\n")
+}
+
+// HandlePostUpdate runs automatic countdown reboot (--restart), prompts interactively
+// when a reboot is required after a non-dry-run update, or waits for Enter to close when no reboot is needed.
 func HandlePostUpdate(ctx context.Context, opts cli.Options, runner *execx.Runner, log *ui.Logger, logFilePath string, rebootCheckRC int, firmwareReboot bool) {
 	if opts.AutoRestart {
 		if opts.DryRun {
@@ -106,6 +167,7 @@ func HandlePostUpdate(ctx context.Context, opts cli.Options, runner *execx.Runne
 			} else {
 				log.Warn(fmt.Sprintf("--restart: 'dnf needs-restarting -r' failed (exit %d); not rebooting.", rc))
 			}
+			WaitToCloseWindow(ctx, log, "")
 			return
 		}
 		if strings.Contains(reason, "firmware") {
@@ -129,6 +191,11 @@ func HandlePostUpdate(ctx context.Context, opts cli.Options, runner *execx.Runne
 	checkDNF := opts.OnlyModule == "dnf" || opts.FirmwareUpdate
 	required, reason, _ := CheckRebootRequired(ctx, runner, rebootCheckRC, firmwareReboot, checkDNF)
 	if !required {
+		prefix := ""
+		if rebootCheckRC == 0 && !firmwareReboot {
+			prefix = "No reboot needed. "
+		}
+		WaitToCloseWindow(ctx, log, prefix)
 		return
 	}
 

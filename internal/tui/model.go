@@ -31,11 +31,13 @@ type Model struct {
 	selectedIdx  int
 	expandAll    bool
 	expanded     map[string]bool
+	showActivity bool
 	showWarnings bool
 	userToggledW bool
 
 	modules   []*ModuleState
 	modIdx    map[string]int
+	activity  []ActivityEntry
 	warnings  []WarningEntry
 	durations []recipe.ModuleDuration
 	elapsed   time.Duration
@@ -50,13 +52,14 @@ func NewModel(cfg Config) Model {
 		cfg.Title = "Fedora Fleet Maintenance Suite"
 	}
 	return Model{
-		cfg:       cfg,
-		startedAt: now,
-		now:       now,
-		width:     100,
-		height:    30,
-		expanded:  make(map[string]bool),
-		modIdx:    make(map[string]int),
+		cfg:          cfg,
+		startedAt:    now,
+		now:          now,
+		width:        100,
+		height:       30,
+		expanded:     make(map[string]bool),
+		showActivity: true,
+		modIdx:       make(map[string]int),
 	}
 }
 
@@ -110,6 +113,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case "a":
 			m.expandAll = !m.expandAll
+		case "l":
+			m.showActivity = !m.showActivity
 		case "w":
 			m.userToggledW = true
 			m.showWarnings = !m.showWarnings
@@ -167,6 +172,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if rs := m.recipe(ms, msg.Slug, msg.Title); rs != nil {
 				rs.Status = StatusRunning
 				rs.StartedAt = msg.At
+				rs.LastUpdateAt = msg.At
 			}
 		}
 		return m, nil
@@ -180,17 +186,26 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if rs == nil {
 			return m, nil
 		}
+		ts := m.now
+		if ts.IsZero() {
+			ts = time.Now()
+		}
+		rs.LastUpdateAt = ts
 		switch msg.Kind {
 		case ui.LogStep:
 			rs.LastMsg = msg.Msg
 		case ui.LogSkipStep:
 			rs.Status = StatusSkipped
 			rs.LastMsg = msg.Msg
-		case ui.LogAction, ui.LogSubstep, ui.LogBootstrap, ui.LogInfo, ui.LogOk, ui.LogSkip:
+		case ui.LogAction, ui.LogSubstep, ui.LogBootstrap, ui.LogInfo, ui.LogOk, ui.LogSkip, ui.LogProgress:
 			rs.LastMsg = msg.Msg
+			if msg.Kind != ui.LogSkip {
+				m.recordActivity(ts, msg.ModKey, msg.Slug, msg.Msg)
+			}
 		case ui.LogWarn:
 			rs.WarnCount++
 			rs.LastMsg = msg.Msg
+			m.recordActivity(ts, msg.ModKey, msg.Slug, msg.Msg)
 			m.warnings = append(m.warnings, WarningEntry{
 				ModKey: msg.ModKey,
 				Slug:   msg.Slug,
@@ -202,6 +217,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case ui.LogErr:
 			rs.WarnCount++
 			rs.LastMsg = msg.Msg
+			m.recordActivity(ts, msg.ModKey, msg.Slug, msg.Msg)
 			m.warnings = append(m.warnings, WarningEntry{
 				ModKey: msg.ModKey,
 				Slug:   msg.Slug,
@@ -240,6 +256,29 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	return m, nil
+}
+
+const maxActivityEntries = 50
+
+func (m *Model) recordActivity(at time.Time, modKey, slug, msg string) {
+	if msg == "" {
+		return
+	}
+	if n := len(m.activity); n > 0 {
+		last := m.activity[n-1]
+		if last.ModKey == modKey && last.Slug == slug && last.Msg == msg {
+			return
+		}
+	}
+	m.activity = append(m.activity, ActivityEntry{
+		At:     at,
+		ModKey: modKey,
+		Slug:   slug,
+		Msg:    msg,
+	})
+	if len(m.activity) > maxActivityEntries {
+		m.activity = m.activity[len(m.activity)-maxActivityEntries:]
+	}
 }
 
 func (m *Model) module(key string) *ModuleState {

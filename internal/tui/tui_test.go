@@ -50,6 +50,8 @@ func TestModelLifecycleAndViews(t *testing.T) {
 	m = next.(Model)
 	next, _ = m.Update(RecipeLogMsg{ModKey: "dnf", Slug: "upgrade", Kind: ui.LogAction, Msg: "Refreshing metadata..."})
 	m = next.(Model)
+	next, _ = m.Update(RecipeLogMsg{ModKey: "dnf", Slug: "upgrade", Kind: ui.LogProgress, Msg: "Downloading [1/34] foo"})
+	m = next.(Model)
 	next, _ = m.Update(RecipeLogMsg{ModKey: "dnf", Slug: "inputactions", Kind: ui.LogWarn, Msg: "Missing ECM"})
 	m = next.(Model)
 	next, _ = m.Update(RecipeDoneMsg{ModKey: "dnf", Slug: "upgrade", Duration: 4 * time.Second})
@@ -75,16 +77,31 @@ func TestModelLifecycleAndViews(t *testing.T) {
 	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = next.(Model)
 
-	// Narrow 80x24 and wide 140x40 renders must include title, modules, and warning text.
+	// Narrow 80x24 and wide 140x40 renders must include title, modules, activity, and warning text.
 	for _, size := range []tea.WindowSizeMsg{{Width: 80, Height: 24}, {Width: 140, Height: 40}} {
 		next, _ = m.Update(size)
 		m = next.(Model)
 		out := m.View()
-		for _, want := range []string{"Test Suite", "Core Bootstrap", "DNF Packages", "Missing ECM", "DRY-RUN"} {
+		for _, want := range []string{"Test Suite", "Core Bootstrap", "DNF Packages", "Live Activity", "Downloading [1/34] foo", "Missing ECM", "DRY-RUN"} {
 			if !strings.Contains(out, want) {
 				t.Fatalf("View(%dx%d) missing %q:\n%s", size.Width, size.Height, want, out)
 			}
 		}
+	}
+
+	// Pressing 'l' toggles the Live Activity panel.
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}})
+	m = next.(Model)
+	if m.showActivity {
+		t.Fatal("expected 'l' to hide Live Activity panel")
+	}
+	if strings.Contains(m.View(), "Live Activity") {
+		t.Fatalf("expected View() to omit Live Activity after toggle:\n%s", m.View())
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}})
+	m = next.(Model)
+	if !m.showActivity {
+		t.Fatal("expected second 'l' to show Live Activity panel")
 	}
 
 	// RunFinishedMsg records summary and quits.
@@ -124,5 +141,38 @@ func TestTruncateAndRenderBar(t *testing.T) {
 	}
 	if bar := renderBar(5, 10, 10); bar == "" {
 		t.Fatal("expected non-empty progress bar")
+	}
+}
+
+func TestActiveDetailAtPicksNewestAndAppendsAge(t *testing.T) {
+	base := time.Now().Add(-20 * time.Second)
+	ms := &ModuleState{
+		Key:    "dnf",
+		Label:  "DNF Packages",
+		Status: StatusRunning,
+		Recipes: []*RecipeState{
+			{
+				Slug:         "older",
+				Title:        "Older",
+				Status:       StatusRunning,
+				LastMsg:      "Old message",
+				LastUpdateAt: base,
+			},
+			{
+				Slug:         "newer",
+				Title:        "Newer",
+				Status:       StatusRunning,
+				LastMsg:      "Running transaction",
+				LastUpdateAt: base.Add(12 * time.Second),
+			},
+		},
+	}
+
+	got := ms.ActiveDetailAt(base.Add(20 * time.Second))
+	if got != "Running transaction (8s)" {
+		t.Fatalf("ActiveDetailAt = %q, want %q", got, "Running transaction (8s)")
+	}
+	if noAge := ms.ActiveDetailAt(base.Add(14 * time.Second)); noAge != "Running transaction" {
+		t.Fatalf("ActiveDetailAt (<5s) = %q, want %q", noAge, "Running transaction")
 	}
 }

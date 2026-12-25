@@ -30,13 +30,22 @@ const (
 
 // RecipeState stores live UI state for one recipe.
 type RecipeState struct {
-	Slug      string
-	Title     string
-	Status    RecipeStatus
-	StartedAt time.Time
-	Duration  time.Duration
-	LastMsg   string
-	WarnCount int
+	Slug         string
+	Title        string
+	Status       RecipeStatus
+	StartedAt    time.Time
+	LastUpdateAt time.Time
+	Duration     time.Duration
+	LastMsg      string
+	WarnCount    int
+}
+
+// ActivityEntry captures a chronological progress/status event for the live activity panel.
+type ActivityEntry struct {
+	At     time.Time
+	ModKey string
+	Slug   string
+	Msg    string
 }
 
 // ModuleState stores live UI state for one module card.
@@ -80,13 +89,33 @@ func (m *ModuleState) WarnCount() int {
 
 // ActiveDetail returns the most useful status line for the collapsed module row.
 func (m *ModuleState) ActiveDetail() string {
+	return m.ActiveDetailAt(time.Time{})
+}
+
+// ActiveDetailAt returns the collapsed module status line, appending the quiet
+// elapsed age "(Xs)" when the most recently updated running recipe has been
+// working on the same step for at least 5 seconds.
+func (m *ModuleState) ActiveDetailAt(now time.Time) string {
+	var best *RecipeState
 	for _, r := range m.Recipes {
-		if r.Status == StatusRunning {
-			if r.LastMsg != "" {
-				return r.LastMsg
-			}
-			return r.Title
+		if r.Status != StatusRunning {
+			continue
 		}
+		if best == nil || r.LastUpdateAt.After(best.LastUpdateAt) {
+			best = r
+		}
+	}
+	if best != nil {
+		detail := best.LastMsg
+		if detail == "" {
+			detail = best.Title
+		}
+		if !now.IsZero() && !best.LastUpdateAt.IsZero() {
+			if age := now.Sub(best.LastUpdateAt); age >= 5*time.Second {
+				detail += " (" + ui.FormatDuration(age) + ")"
+			}
+		}
+		return detail
 	}
 	if m.Status == StatusPending {
 		return "waiting"

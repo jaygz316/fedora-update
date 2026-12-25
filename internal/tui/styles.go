@@ -52,6 +52,11 @@ var (
 			BorderForeground(colorYellow).
 			Padding(0, 1)
 
+	styleActivityBox = lipgloss.NewStyle().
+				Border(lipgloss.RoundedBorder()).
+				BorderForeground(colorDim).
+				Padding(0, 1)
+
 	styleSummaryBox = lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(colorCyan).

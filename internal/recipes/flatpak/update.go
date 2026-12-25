@@ -2,6 +2,7 @@ package flatpak
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -22,21 +23,44 @@ func Update() recipe.Recipe {
 				return nil
 			}
 			rc.Log.Step("Flatpaks: Updating applications and runtimes")
-			if !rc.Opts.DryRun {
-				maskDowngradedFlatpaks(ctx, rc)
+			if rc.Opts.DryRun {
+				rc.Log.Action("Checking remotes for application and runtime updates...")
+				if err := rc.Exec.RunOrDry(ctx, "flatpak", "update", "-y"); err != nil {
+					rc.Log.Warn("Flatpak update had issues; trying --no-static-deltas...")
+					_ = rc.Exec.RunOrDry(ctx, "flatpak", "update", "--no-static-deltas", "-y")
+				}
+				rc.Log.Ok("Flatpaks updated.")
+				return nil
 			}
+			maskDowngradedFlatpaks(ctx, rc)
 			rc.Log.Action("Checking remotes for application and runtime updates...")
-			if err := rc.Exec.RunOrDry(ctx, "flatpak", "update", "-y"); err != nil {
+			if err := runFlatpakUpdate(ctx, rc, "update", "-y"); err != nil {
 				rc.Log.Warn("Flatpak update had issues; trying --no-static-deltas...")
-				_ = rc.Exec.RunOrDry(ctx, "flatpak", "update", "--no-static-deltas", "-y")
+				_ = runFlatpakUpdate(ctx, rc, "update", "--no-static-deltas", "-y")
 			}
-			if !rc.Opts.DryRun {
-				_, _ = rc.Exec.Output(ctx, "flatpak", "uninstall", "--unused", "-y")
-			}
+			_, _ = rc.Exec.Output(ctx, "flatpak", "uninstall", "--unused", "-y")
 			rc.Log.Ok("Flatpaks updated.")
 			return nil
 		},
 	}
+}
+
+func runFlatpakUpdate(ctx context.Context, rc *recipe.Context, args ...string) error {
+	_, err := rc.Exec.StreamLines(ctx, "flatpak", args, nil, func(line string) {
+		rc.Log.LogOnly(line + "\n")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			return
+		}
+		rc.Log.Progress(trimmed)
+		for _, kw := range []string{"Updating", "Installing", "Downloading", "Nothing to do", "Updates complete"} {
+			if strings.Contains(trimmed, kw) {
+				rc.Log.Print("  " + trimmed + "\n")
+				break
+			}
+		}
+	})
+	return err
 }
 
 type flatpakApp struct {
@@ -71,6 +95,7 @@ func maskDowngradedFlatpaks(ctx context.Context, rc *recipe.Context) {
 	if len(apps) == 0 {
 		return
 	}
+	rc.Log.Action(fmt.Sprintf("Checking %d Flatpak app(s) for upstream rollbacks...", len(apps)))
 
 	arch := rc.Arch
 	switch arch {

@@ -69,6 +69,7 @@ func LVFS() recipe.Recipe {
 				rc.Log.LogOnly(line + "\n")
 				for _, kw := range []string{"Downloading", "Writing", "Decompressing", "Scheduling", "Successfully", "reboot", "No updates", "up to date", "rror", "failed", "battery", "AC power"} {
 					if strings.Contains(line, kw) {
+						rc.Log.Progress(strings.TrimSpace(line))
 						rc.Log.Print("  " + line + "\n")
 						break
 					}

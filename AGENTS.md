@@ -20,10 +20,10 @@ fedora-update/
 └── internal/
     ├── cli/                    # Flag parsing (including update-all argv0, --plain/--no-tui, install, sync-agents) & usage
     ├── env/                    # PATH enrichment, pure-Go nvm.go resolver, CleanColorEnv, sudo/polkit keepalive
-    ├── ui/                     # Thread-safe Logger (+ LogHook events), ANSI codes, log rotation (keep 10), TTYGuard (termios)
-    ├── tui/                    # Live Bubble Tea dashboard (styles, events/ProgramObserver, model, view & final summary card)
+    ├── ui/                     # Thread-safe Logger (+ LogHook / LogProgress events), ANSI codes, log rotation (keep 10), TTYGuard (termios)
+    ├── tui/                    # Live Bubble Tea dashboard (styles, events/ProgramObserver, model, Live Activity feed, quiet-step timer, final summary card)
     ├── lock/                   # In-process + flock(2) Manager (RPM lock & per-repo git locks)
-    ├── execx/                  # Command runner with dry-run, RPM auto-locking (exempting dnf needs-restarting), line streaming, ExitCode
+    ├── execx/                  # Command runner with dry-run, RPM auto-locking (exempting dnf needs-restarting), CR/LF line streaming, ExitCode
     ├── proc/                   # Native /proc Snapshot + *From matchers, ancestor guard, SafeStop, Restart
     ├── netx/                   # Shared pooled HTTP client, FastDownload (LogWriter), cached-gh GitHub API
     ├── appswap/                # SyncTarApp, SwapRPMApp, and declarative SyncGitHubRPM
@@ -31,14 +31,14 @@ fedora-update/
     ├── androidcanary/          # Pure Go Android Studio Canary HTML + updates.xml resolver (pooled client)
     ├── asar/                   # Pure Go Electron app.asar icon.png extractor
     ├── agentsync/              # Pure Go ~/.agents conflict cleanup (prunes heavy/ignored dirs), skills/rules/MCP sync, idempotent systemd watcher
-    ├── restart/                # fwupdmgr JSON pending-reboot check, interactive [y/N] reboot prompt & --restart countdown
+    ├── restart/                # fwupdmgr JSON pending-reboot check, interactive [y/N] reboot prompt, --restart countdown, press-Enter close prompt
     ├── install/                # Idempotent bootstrap (~/.local/bin symlinks, Syncthing 0.0.0.0:8384, watcher)
     ├── recipe/                 # ModuleOrder, Recipe (After gating, Snapshot check), Selector, Observer, overlapping OrderedStream Runner
     └── recipes/                # All 49 isolated recipes + all.go canonical registry + util/ shared helpers
         ├── all.go
         ├── util/               # SemverRe, FileExists, IsExec, ReadTrimmed, ShortSHA, ContainsAny
         ├── core/               # 23 baseline fleet recipes
-        ├── dnf/                # 4 DNF & KWin InputActions ABI rebuild recipes
+        ├── dnf/                # 4 DNF & KWin InputActions ABI rebuild recipes + progress.go DNF5/DNF4 progress parser
         ├── flatpak/            # 2 Flatpak prune & rollback-safe update recipes
         ├── snap/               # 1 Snap refresh recipe
         ├── firmware/           # 1 LVFS / fwupdmgr check & install recipe
@@ -103,8 +103,8 @@ fedora-update/
 
 1. **Active app protection.** Running apps (`Antigravity Desktop`, `Android Studio`, `Agy`, `Claude Code`, `Herdr`, `RustDesk`, `OpenLogi`, `Bambu Studio`, `Hostlink`, `NV Broadcast`, `VS Code`) are skipped by default. `--force` stages downloads first, checks `proc.IsAncestor` before shutting down, swaps, and relaunches.
 2. **Targeted updates.** `update --app` opens an interactive menu (`fzf` or numbered prompt); `update --app <name>` force-updates matching recipe(s); `update --force=<name>` runs the full suite while only force-restarting `<name>`.
-3. **Live TUI & output mode.** Interactive TTY runs launch the Bubble Tea dashboard (`internal/tui/`, alt-screen, live progress bars, expandable modules, warnings drawer, final summary card). Pass `--plain` / `--no-tui` (or set `UPDATE_PLAIN=1` / `CI=1`, or pipe stdout) for plain ANSI streaming.
-4. **Reboot handling.** `--restart` / `-r` implies `--force` and `--firmware`, reuses `State.RebootCheckRC` and `State.FirmwareReboot` (or runs `dnf needs-restarting -q -r` plus `restart.FirmwareRebootPending`), and reboots after a cancellable raw-TTY countdown (`UPDATE_RESTART_DELAY`, default 30s). Without `--restart`, interactive runs prompt `Reboot now? [y/N]:` whenever a kernel/core-lib or firmware reboot is required; non-interactive runs only print the notice.
+3. **Live TUI & output mode.** Interactive TTY runs launch the Bubble Tea dashboard (`internal/tui/`, alt-screen, live progress bars, expandable modules, Live Activity panel toggled with `l`, quiet-step elapsed timers after 5s, warnings drawer, final summary card). Pass `--plain` / `--no-tui` (or set `UPDATE_PLAIN=1` / `CI=1`, or pipe stdout) for plain ANSI streaming.
+4. **Reboot & exit handling.** `--restart` / `-r` implies `--force` and `--firmware`, reuses `State.RebootCheckRC` and `State.FirmwareReboot` (or runs `dnf needs-restarting -q -r` plus `restart.FirmwareRebootPending`), and reboots after a cancellable raw-TTY countdown (`UPDATE_RESTART_DELAY`, default 30s). Without `--restart`, interactive runs prompt `Reboot now? [y/N]:` whenever a kernel/core-lib or firmware reboot is required; non-interactive runs only print the notice. When no reboot is required on a non-dry-run interactive terminal (unless `CI` is set or `UPDATE_NO_PAUSE=1`), `restart.WaitToCloseWindow` prompts `Press Enter to close this window...` so launched terminal windows stay open until dismissed.
 5. **Syncthing non-interference.** Never modify Syncthing `.stignore` or pull dirty git trees.
 6. **CLI subcommands.** `update install` bootstraps symlinks, Syncthing, and the systemd watcher; `update sync-agents [--install-watcher]` runs in-process agent config syncing.
 7. **Mandatory verification.** Run `make verify` after every code change.

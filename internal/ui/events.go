@@ -24,6 +24,8 @@ const (
 	LogSubstep
 	// LogBootstrap signals a bootstrap installation action.
 	LogBootstrap
+	// LogProgress signals a live sub-step progress detail for TUI observers.
+	LogProgress
 )
 
 // LogHook receives structured log events after Logger releases its internal mutex.

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jaygz316/fedora-update/internal/execx"
@@ -124,6 +125,7 @@ func OllamaModels() recipe.Recipe {
 			rc.Log.Info(fmt.Sprintf("Updating %d installed Ollama models concurrently...", len(models)))
 			bufs := make([]bytes.Buffer, len(models))
 			sem := make(chan struct{}, 6)
+			var done atomic.Int32
 			var wg sync.WaitGroup
 			for i, m := range models {
 				wg.Add(1)
@@ -141,6 +143,7 @@ func OllamaModels() recipe.Recipe {
 					} else {
 						sub.Warn("Failed to pull '" + model + "', continuing...")
 					}
+					rc.Log.Progress(fmt.Sprintf("Pulled %d/%d: %s", done.Add(1), len(models), model))
 				}(i, m)
 			}
 			wg.Wait()

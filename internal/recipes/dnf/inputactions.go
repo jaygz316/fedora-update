@@ -144,9 +144,13 @@ func InputActions() recipe.Recipe {
 				}
 				code, _ := rc.Exec.StreamLines(ctx, tmpPath, []string{"--ctl", "--kwin", "--overlay", "--latest"}, env, func(line string) {
 					rc.Log.LogOnly(line + "\n")
+					trimmed := strings.TrimSpace(line)
 					switch {
 					case util.ContainsAny(line, "Built target ", "-- Installing:", "Install the project"):
+						rc.Log.Progress(trimmed)
 						rc.Log.Printf("  %s-->%s %s\n", ui.Cyan, ui.Reset, line)
+					case reDNFBracketText.MatchString(line):
+						rc.Log.Progress(trimmed)
 					case util.ContainsAny(line, "CMake Error", "error:", "fatal:", "FAILED:"):
 						rc.Log.Printf("  %s%s%s\n", ui.Red, line, ui.Reset)
 					}

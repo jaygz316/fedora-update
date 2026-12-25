@@ -24,7 +24,7 @@ func (m Model) View() string {
 	b.WriteString(m.renderHeader(innerW))
 	b.WriteString("\n")
 
-	// Compute available height for module list + optional warnings drawer.
+	// Compute available height for module list, optional activity feed, and optional warnings drawer.
 	warnBlock := ""
 	warnLines := 0
 	if m.showWarnings && len(m.warnings) > 0 {
@@ -38,18 +38,49 @@ func (m Model) View() string {
 		maxBodyLines = 4
 	}
 
+	minModLines := len(m.modules)
+	if minModLines < 4 {
+		minModLines = 4
+	}
+	activityBlock := ""
+	if m.showActivity && len(m.activity) > 0 {
+		if spare := maxBodyLines - minModLines; spare >= 4 {
+			actItems := spare - 3
+			if actItems > 5 {
+				actItems = 5
+			}
+			if actItems > len(m.activity) {
+				actItems = len(m.activity)
+			}
+			if actItems > 0 {
+				activityBlock = m.renderActivity(innerW, actItems)
+				actLines := strings.Count(activityBlock, "\n") + 1
+				maxBodyLines -= actLines
+				if maxBodyLines < 4 {
+					maxBodyLines = 4
+				}
+			}
+		}
+	}
+
 	// 2. Module rows (with expanded recipe rows)
 	body := m.renderModules(w, maxBodyLines)
 	b.WriteString(body)
 	b.WriteString("\n")
 
-	// 3. Warnings drawer
+	// 3. Live activity feed
+	if activityBlock != "" {
+		b.WriteString(activityBlock)
+		b.WriteString("\n")
+	}
+
+	// 4. Warnings drawer
 	if warnBlock != "" {
 		b.WriteString(warnBlock)
 		b.WriteString("\n")
 	}
 
-	// 4. Footer
+	// 5. Footer
 	b.WriteString(footer)
 	return b.String()
 }
@@ -123,7 +154,7 @@ func (m Model) renderModules(totalW, maxLines int) string {
 		detailW := totalW - fixedW
 		detail := ""
 		if detailW >= 8 {
-			detail = styleDim.Render(truncate(ms.ActiveDetail(), detailW))
+			detail = styleDim.Render(truncate(ms.ActiveDetailAt(m.now), detailW))
 		}
 
 		row := fmt.Sprintf("%s%s %s %s %s %s  %s%s",
@@ -147,6 +178,11 @@ func (m Model) renderModules(totalW, maxLines int) string {
 				rMsg := rs.LastMsg
 				if rMsg == "" {
 					rMsg = rs.Title
+				}
+				if rs.Status == StatusRunning && !rs.LastUpdateAt.IsZero() {
+					if age := m.now.Sub(rs.LastUpdateAt); age >= 5*time.Second {
+						rMsg += " (" + ui.FormatDuration(age) + ")"
+					}
 				}
 				rLine := fmt.Sprintf("     %s %-26s %6s  %s",
 					rIcon,
@@ -203,8 +239,37 @@ func (m Model) renderWarnings(innerW, maxItems int) string {
 	return styleWarnBox.Width(innerW + 2).Render(strings.Join(lines, "\n"))
 }
 
+func (m Model) renderActivity(innerW, maxItems int) string {
+	start := 0
+	if len(m.activity) > maxItems {
+		start = len(m.activity) - maxItems
+	}
+	var lines []string
+	lines = append(lines, styleDim.Bold(true).Render("Live Activity"))
+	for _, e := range m.activity[start:] {
+		rel := e.At.Sub(m.startedAt)
+		if rel < 0 {
+			rel = 0
+		}
+		stamp := fmt.Sprintf("[%s]", ui.FormatDuration(rel))
+		src := e.ModKey + "/" + e.Slug
+		line := fmt.Sprintf("%s %s  %s", styleMuted.Render(stamp), styleText.Render(src), styleDim.Render(e.Msg))
+		plain := fmt.Sprintf("%s %s  %s", stamp, src, e.Msg)
+		if len([]rune(plain)) > innerW {
+			msgW := innerW - len([]rune(stamp)) - len([]rune(src)) - 3
+			if msgW > 0 {
+				line = fmt.Sprintf("%s %s  %s", styleMuted.Render(stamp), styleText.Render(src), styleDim.Render(truncate(e.Msg, msgW)))
+			} else {
+				line = truncate(plain, innerW)
+			}
+		}
+		lines = append(lines, line)
+	}
+	return styleActivityBox.Width(innerW + 2).Render(strings.Join(lines, "\n"))
+}
+
 func (m Model) renderFooter(totalW int) string {
-	keys := "↑/↓ select  •  enter expand  •  a all  •  w warnings  •  q quit"
+	keys := "↑/↓ select  •  enter expand  •  a all  •  l activity  •  w warnings  •  q quit"
 	logInfo := "Log: " + m.cfg.LogDisplay
 	avail := totalW - lipgloss.Width(keys) - 4
 	if avail < 12 {

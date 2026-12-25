@@ -212,6 +212,12 @@ func (l *Logger) Action(msg string) {
 	l.emit(LogAction, msg)
 }
 
+// Progress emits a live sub-step progress detail to structured observers
+// without writing to terminal or log outputs.
+func (l *Logger) Progress(msg string) {
+	l.emit(LogProgress, msg)
+}
+
 // Info logs an informational line.
 func (l *Logger) Info(msg string) {
 	l.writeBoth(fmt.Sprintf("  %s[*] %s%s\n", Bold, msg, Reset))

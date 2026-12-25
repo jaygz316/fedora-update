@@ -2,6 +2,7 @@ package dnf
 
 import (
 	"context"
+	"strings"
 
 	"github.com/jaygz316/fedora-update/internal/execx"
 	"github.com/jaygz316/fedora-update/internal/recipe"
@@ -25,15 +26,46 @@ func Autoremove() recipe.Recipe {
 				_ = rc.Exec.RunOrDry(ctx, "sudo", "dnf", "autoremove", "-y")
 				return nil
 			}
+			rc.Log.Action("Checking for unused DNF dependencies...")
 			matched := false
+			nothingToDo := false
 			_, err := rc.Exec.StreamLines(ctx, "sudo", []string{"dnf", "autoremove", "-y"}, nil, func(line string) {
-				if util.ContainsAny(line, "Removing:", "Freed space", "Nothing to do", "Complete") {
-					matched = true
-					rc.Log.Print("  " + line + "\n")
+				trimmed := strings.TrimSpace(line)
+				if trimmed == "" {
+					return
 				}
+				isBracketRemove := reDNFBracketRow.MatchString(line) && strings.Contains(trimmed, "Removing ")
+				if isBracketRemove || util.ContainsAny(trimmed, "Removing:", "Freed space", "Nothing to do", "Complete") {
+					matched = true
+					if strings.Contains(trimmed, "Nothing to do") {
+						nothingToDo = true
+					}
+					if m := reDNFBracketRow.FindStringSubmatch(line); len(m) == 6 {
+						desc := strings.TrimSpace(m[3])
+						rc.Log.Progress("[" + m[1] + "/" + m[2] + "] " + desc)
+						if m[4] == "100%" {
+							rc.Log.Print("  [" + m[1] + "/" + m[2] + "] " + desc + "\n")
+							return
+						}
+						rc.Log.LogOnly(line + "\n")
+						return
+					}
+					rc.Log.Progress(trimmed)
+					rc.Log.Print("  " + trimmed + "\n")
+					return
+				}
+				rc.Log.LogOnly(line + "\n")
 			})
 			if err != nil && !matched {
 				rc.Log.Warn("DNF autoremove had issues, continuing...")
+				return nil
+			}
+			if err == nil {
+				if nothingToDo {
+					rc.Log.Ok("No unused DNF dependencies.")
+				} else {
+					rc.Log.Ok("DNF autoremove complete.")
+				}
 			}
 			return nil
 		},
