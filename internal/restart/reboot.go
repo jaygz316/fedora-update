@@ -9,14 +9,18 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 
 	"github.com/jaygz316/fedora-update/internal/cli"
 	"github.com/jaygz316/fedora-update/internal/execx"
+	"github.com/jaygz316/fedora-update/internal/proc"
 	"github.com/jaygz316/fedora-update/internal/ui"
 )
 
@@ -88,8 +92,22 @@ func isYesKey(b byte) bool {
 	return b == 'y' || b == 'Y'
 }
 
-func isCloseKey(b byte) bool {
-	return b == '\r' || b == '\n' || b == 3 || b == 4
+type closeChoice int
+
+const (
+	closeChoiceStay closeChoice = iota
+	closeChoiceClose
+)
+
+func classifyCloseKey(b byte) (closeChoice, bool) {
+	switch b {
+	case '\r', '\n':
+		return closeChoiceClose, true
+	case 'q', 'Q', 27, 3, 4:
+		return closeChoiceStay, true
+	default:
+		return closeChoiceStay, false
+	}
 }
 
 func isInteractiveTerminal() bool {
@@ -99,35 +117,98 @@ func isInteractiveTerminal() bool {
 	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
 }
 
-func waitForEnter(ctx context.Context, r io.Reader) bool {
+func waitForCloseChoice(ctx context.Context, r io.Reader) closeChoice {
 	if ctx.Err() != nil {
-		return false
+		return closeChoiceStay
 	}
-	done := make(chan bool, 1)
+	done := make(chan closeChoice, 1)
 	go func() {
 		var buf [1]byte
 		for {
 			n, err := r.Read(buf[:])
-			if n > 0 && isCloseKey(buf[0]) {
-				done <- true
-				return
+			if n > 0 {
+				if choice, ok := classifyCloseKey(buf[0]); ok {
+					done <- choice
+					return
+				}
 			}
 			if err != nil {
-				done <- false
+				done <- closeChoiceStay
 				return
 			}
 		}
 	}()
 	select {
 	case <-ctx.Done():
-		return false
-	case ok := <-done:
-		return ok
+		return closeChoiceStay
+	case choice := <-done:
+		return choice
 	}
 }
 
-// WaitToCloseWindow prompts the user to press Enter on interactive terminals
-// (unless CI is set or UPDATE_NO_PAUSE=1) so terminal windows stay open until dismissed.
+func isShellComm(comm string) bool {
+	name := strings.ToLower(strings.TrimPrefix(comm, "-"))
+	switch name {
+	case "bash", "zsh", "fish", "sh", "dash", "ash", "ksh", "mksh", "pdksh", "tcsh", "csh", "nu", "elvish", "ion", "xonsh":
+		return true
+	default:
+		return false
+	}
+}
+
+func isAncestorIn(procRoot string, selfPID, targetPID int) bool {
+	cur := selfPID
+	visited := make(map[int]bool)
+	for cur > 0 && !visited[cur] {
+		if cur == targetPID {
+			return true
+		}
+		visited[cur] = true
+		info, ok := proc.ReadProcess(procRoot, cur)
+		if !ok || info.PPID <= 0 {
+			break
+		}
+		cur = info.PPID
+	}
+	return false
+}
+
+func terminalCloseTargets(procRoot string, selfPID, ppid, sid int) []int {
+	if sid <= 1 || sid == selfPID {
+		return nil
+	}
+	sinfo, ok := proc.ReadProcess(procRoot, sid)
+	if !ok || !isShellComm(sinfo.Comm) || !isAncestorIn(procRoot, selfPID, sid) {
+		return nil
+	}
+	var targets []int
+	if ppid > 1 && ppid != sid && ppid != selfPID {
+		if pinfo, pok := proc.ReadProcess(procRoot, ppid); pok && isShellComm(pinfo.Comm) {
+			targets = append(targets, ppid)
+		}
+	}
+	targets = append(targets, sid)
+	return targets
+}
+
+func closeTerminalSession() {
+	sid, err := unix.Getsid(0)
+	if err != nil {
+		return
+	}
+	targets := terminalCloseTargets("/proc", os.Getpid(), os.Getppid(), sid)
+	if len(targets) == 0 {
+		return
+	}
+	signal.Ignore(syscall.SIGHUP)
+	for _, pid := range targets {
+		_ = unix.Kill(pid, syscall.SIGHUP)
+	}
+}
+
+// WaitToCloseWindow prompts the user on interactive terminals (unless CI is set
+// or UPDATE_NO_PAUSE=1): Enter closes the terminal window/tab by signaling the
+// parent interactive shell session with SIGHUP, while Esc/q exits back to the shell.
 func WaitToCloseWindow(ctx context.Context, log *ui.Logger, prefix string) {
 	if !isInteractiveTerminal() {
 		return
@@ -136,16 +217,18 @@ func WaitToCloseWindow(ctx context.Context, log *ui.Logger, prefix string) {
 	if tty == nil {
 		return
 	}
-	defer closeTTY()
 
 	oldState, err := term.MakeRaw(int(tty.Fd()))
+	log.Printf("\n  %s%sPress Enter to close this window%s (or Esc/q to stay in shell)... ", prefix, ui.Bold, ui.Reset)
+	choice := waitForCloseChoice(ctx, tty)
 	if err == nil {
-		defer func() { _ = term.Restore(int(tty.Fd()), oldState) }()
+		_ = term.Restore(int(tty.Fd()), oldState)
 	}
-
-	log.Printf("\n  %s%sPress Enter to close this window...%s ", prefix, ui.Bold, ui.Reset)
-	_ = waitForEnter(ctx, tty)
+	closeTTY()
 	log.Printf("\n")
+	if choice == closeChoiceClose {
+		closeTerminalSession()
+	}
 }
 
 // HandlePostUpdate runs automatic countdown reboot (--restart), prompts interactively

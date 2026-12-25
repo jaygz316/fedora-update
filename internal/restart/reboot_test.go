@@ -2,7 +2,10 @@ package restart
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -78,34 +81,47 @@ func TestCheckRebootRequiredCached(t *testing.T) {
 	}
 }
 
-func TestIsCloseKey(t *testing.T) {
+func TestClassifyCloseKey(t *testing.T) {
 	for _, tc := range []struct {
-		b    byte
-		want bool
+		b          byte
+		wantChoice closeChoice
+		wantOK     bool
 	}{
-		{'\r', true},
-		{'\n', true},
-		{3, true},
-		{4, true},
-		{'a', false},
-		{' ', false},
-		{27, false},
+		{'\r', closeChoiceClose, true},
+		{'\n', closeChoiceClose, true},
+		{'q', closeChoiceStay, true},
+		{'Q', closeChoiceStay, true},
+		{27, closeChoiceStay, true},
+		{3, closeChoiceStay, true},
+		{4, closeChoiceStay, true},
+		{'a', closeChoiceStay, false},
+		{' ', closeChoiceStay, false},
 	} {
-		if got := isCloseKey(tc.b); got != tc.want {
-			t.Fatalf("isCloseKey(%q) = %v, want %v", tc.b, got, tc.want)
+		gotChoice, gotOK := classifyCloseKey(tc.b)
+		if gotChoice != tc.wantChoice || gotOK != tc.wantOK {
+			t.Fatalf("classifyCloseKey(%q) = (%v, %v), want (%v, %v)", tc.b, gotChoice, gotOK, tc.wantChoice, tc.wantOK)
 		}
 	}
 }
 
-func TestWaitForEnter(t *testing.T) {
-	if !waitForEnter(context.Background(), strings.NewReader("abc \r")) {
-		t.Fatal("expected waitForEnter to return true on CR after non-enter bytes")
+func TestWaitForCloseChoice(t *testing.T) {
+	if got := waitForCloseChoice(context.Background(), strings.NewReader("abc \r")); got != closeChoiceClose {
+		t.Fatalf("got %v, want closeChoiceClose on CR", got)
 	}
-	if !waitForEnter(context.Background(), strings.NewReader("xyz\n")) {
-		t.Fatal("expected waitForEnter to return true on LF after non-enter bytes")
+	if got := waitForCloseChoice(context.Background(), strings.NewReader("xyz\n")); got != closeChoiceClose {
+		t.Fatalf("got %v, want closeChoiceClose on LF", got)
 	}
-	if waitForEnter(context.Background(), strings.NewReader("abc")) {
-		t.Fatal("expected waitForEnter to return false on EOF without close key")
+	if got := waitForCloseChoice(context.Background(), strings.NewReader("q")); got != closeChoiceStay {
+		t.Fatalf("got %v, want closeChoiceStay on q", got)
+	}
+	if got := waitForCloseChoice(context.Background(), strings.NewReader("")); got != closeChoiceStay {
+		t.Fatalf("got %v, want closeChoiceStay on EOF", got)
+	}
+	if got := waitForCloseChoice(context.Background(), strings.NewReader(string(byte(27)))); got != closeChoiceStay {
+		t.Fatalf("got %v, want closeChoiceStay on Esc", got)
+	}
+	if got := waitForCloseChoice(context.Background(), strings.NewReader("abc")); got != closeChoiceStay {
+		t.Fatalf("got %v, want closeChoiceStay on EOF without key", got)
 	}
 
 	pr, pw := io.Pipe()
@@ -113,7 +129,74 @@ func TestWaitForEnter(t *testing.T) {
 	defer func() { _ = pw.Close() }()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if waitForEnter(ctx, pr) {
-		t.Fatal("expected waitForEnter to return false on canceled context")
+	if got := waitForCloseChoice(ctx, pr); got != closeChoiceStay {
+		t.Fatalf("got %v, want closeChoiceStay on canceled context", got)
 	}
+}
+
+func TestIsShellComm(t *testing.T) {
+	for _, comm := range []string{"bash", "-bash", "zsh", "fish", "sh"} {
+		if !isShellComm(comm) {
+			t.Errorf("isShellComm(%q) = false, want true", comm)
+		}
+	}
+	for _, comm := range []string{"konsole", "ghostty", "systemd", "warp-terminal"} {
+		if isShellComm(comm) {
+			t.Errorf("isShellComm(%q) = true, want false", comm)
+		}
+	}
+}
+
+func writeFakeProc(t *testing.T, root string, pid, ppid int, comm string) {
+	t.Helper()
+	dir := filepath.Join(root, fmt.Sprintf("%d", pid))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stat := fmt.Sprintf("%d (%s) S %d 0 0 0 0 0\n", pid, comm, ppid)
+	if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(stat), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTerminalCloseTargets(t *testing.T) {
+	t.Run("bash session leader", func(t *testing.T) {
+		root := t.TempDir()
+		writeFakeProc(t, root, 100, 1, "konsole")
+		writeFakeProc(t, root, 200, 100, "bash")
+		writeFakeProc(t, root, 300, 200, "update")
+		got := terminalCloseTargets(root, 300, 200, 200)
+		if len(got) != 1 || got[0] != 200 {
+			t.Fatalf("got %v, want [200]", got)
+		}
+	})
+
+	t.Run("nested shell inside session", func(t *testing.T) {
+		root := t.TempDir()
+		writeFakeProc(t, root, 100, 1, "konsole")
+		writeFakeProc(t, root, 200, 100, "bash")
+		writeFakeProc(t, root, 250, 200, "zsh")
+		writeFakeProc(t, root, 300, 250, "update")
+		got := terminalCloseTargets(root, 300, 250, 200)
+		if len(got) != 2 || got[0] != 250 || got[1] != 200 {
+			t.Fatalf("got %v, want [250 200]", got)
+		}
+	})
+
+	t.Run("direct terminal launch", func(t *testing.T) {
+		root := t.TempDir()
+		writeFakeProc(t, root, 300, 100, "update")
+		if got := terminalCloseTargets(root, 300, 100, 300); len(got) != 0 {
+			t.Fatalf("got %v, want nil", got)
+		}
+	})
+
+	t.Run("non-shell session leader", func(t *testing.T) {
+		root := t.TempDir()
+		writeFakeProc(t, root, 100, 1, "konsole")
+		writeFakeProc(t, root, 300, 100, "update")
+		if got := terminalCloseTargets(root, 300, 100, 100); len(got) != 0 {
+			t.Fatalf("got %v, want nil", got)
+		}
+	})
 }
