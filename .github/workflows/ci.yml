@@ -24,6 +24,7 @@ jobs:
         run: make build
       - name: CLI dry-run smoke checks
         run: |
+          ./bin/update --version | grep -qE '^fedora-update v2'
           ./bin/update --dry-run > /dev/null
           ./bin/update --only=core --dry-run > /dev/null
           ./bin/update --skip=dnf,flatpak --dry-run > /dev/null

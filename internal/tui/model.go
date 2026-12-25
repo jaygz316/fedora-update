@@ -13,6 +13,7 @@ import (
 // Config configures the live Bubble Tea dashboard.
 type Config struct {
 	Title      string
+	Version    string
 	ModeBadges []string
 	LogDisplay string
 	DryRun     bool

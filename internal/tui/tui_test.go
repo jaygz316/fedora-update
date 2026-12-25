@@ -16,6 +16,7 @@ func TestModelLifecycleAndViews(t *testing.T) {
 	canceled := false
 	m := NewModel(Config{
 		Title:      "Test Suite",
+		Version:    "v2.42 (abc1234)",
 		ModeBadges: []string{"DRY-RUN", "TRIM"},
 		LogDisplay: "/tmp/test.log",
 		DryRun:     true,
@@ -82,7 +83,7 @@ func TestModelLifecycleAndViews(t *testing.T) {
 		next, _ = m.Update(size)
 		m = next.(Model)
 		out := m.View()
-		for _, want := range []string{"Test Suite", "Core Bootstrap", "DNF Packages", "Live Activity", "Downloading [1/34] foo", "Missing ECM", "DRY-RUN"} {
+		for _, want := range []string{"Test Suite", "v2.42 (abc1234)", "Core Bootstrap", "DNF Packages", "Live Activity", "Downloading [1/34] foo", "Missing ECM", "DRY-RUN"} {
 			if !strings.Contains(out, want) {
 				t.Fatalf("View(%dx%d) missing %q:\n%s", size.Width, size.Height, want, out)
 			}
@@ -118,7 +119,7 @@ func TestModelLifecycleAndViews(t *testing.T) {
 	}
 
 	summary := RenderFinalSummary(m, "/tmp/test.log", true, true)
-	for _, want := range []string{"Execution Summary", "DNF Packages", "Missing ECM", "Reboot required", "/tmp/test.log"} {
+	for _, want := range []string{"Execution Summary", "v2.42 (abc1234)", "DNF Packages", "Missing ECM", "Reboot required", "/tmp/test.log"} {
 		if !strings.Contains(summary, want) {
 			t.Fatalf("RenderFinalSummary missing %q:\n%s", want, summary)
 		}

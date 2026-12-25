@@ -18,7 +18,8 @@ fedora-update/
 ├── Makefile                    # build, install, test, vet, lint, verify, clean
 ├── .github/workflows/ci.yml    # Go CI: gofmt, vet, test -race, build, dry-run smoke checks
 └── internal/
-    ├── cli/                    # Flag parsing (including update-all argv0, --plain/--no-tui, install, sync-agents) & usage
+    ├── cli/                    # Flag parsing (including update-all argv0, --version/-v, --plain/--no-tui, install, sync-agents) & usage
+    ├── version/                # Monotonic v2.<commit-count> (short-sha) version info via ldflags + runtime/debug.ReadBuildInfo
     ├── env/                    # PATH enrichment, pure-Go nvm.go resolver, CleanColorEnv, sudo/polkit keepalive
     ├── ui/                     # Thread-safe Logger (+ LogHook / LogProgress events), ANSI codes, log rotation (keep 10), TTYGuard (termios)
     ├── tui/                    # Live Bubble Tea dashboard (styles, events/ProgramObserver, model, Live Activity feed, quiet-step timer, final summary card)
@@ -106,7 +107,7 @@ fedora-update/
 3. **Live TUI & output mode.** Interactive TTY runs launch the Bubble Tea dashboard (`internal/tui/`, alt-screen, live progress bars, expandable modules, Live Activity panel toggled with `l`, quiet-step elapsed timers after 5s, warnings drawer, final summary card). Pass `--plain` / `--no-tui` (or set `UPDATE_PLAIN=1` / `CI=1`, or pipe stdout) for plain ANSI streaming.
 4. **Reboot & exit handling.** `--restart` / `-r` implies `--force` and `--firmware`, reuses `State.RebootCheckRC` and `State.FirmwareReboot` (or runs `dnf needs-restarting -q -r` plus `restart.FirmwareRebootPending`), and reboots after a cancellable raw-TTY countdown (`UPDATE_RESTART_DELAY`, default 30s). Without `--restart`, interactive runs prompt `Reboot now? [y/N]:` whenever a kernel/core-lib or firmware reboot is required; non-interactive runs only print the notice. When no reboot is required on a non-dry-run interactive terminal (unless `CI` is set or `UPDATE_NO_PAUSE=1`), `restart.WaitToCloseWindow` prompts `Press Enter to close this window (or Esc/q to stay in shell)...` — pressing Enter closes the terminal window/tab by signaling the parent interactive shell session with `SIGHUP`, while `Esc`/`q` exits back to the shell.
 5. **Syncthing non-interference.** Never modify Syncthing `.stignore` or pull dirty git trees.
-6. **CLI subcommands.** `update install` bootstraps symlinks, Syncthing, and the systemd watcher; `update sync-agents [--install-watcher]` runs in-process agent config syncing.
+6. **CLI subcommands & version.** `update --version` / `-v` prints `fedora-update v2.<commit-count> (<short-sha>, <date>)` (also shown in the TUI header, TUI summary card, plain banner, and log header; injected automatically by both `Makefile` and `gitsync.RebuildBinary`); `update install` bootstraps symlinks, Syncthing, and the systemd watcher; `update sync-agents [--install-watcher]` runs in-process agent config syncing.
 7. **Mandatory verification.** Run `make verify` after every code change.
 
 ## Standard operating procedures

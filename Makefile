@@ -1,10 +1,17 @@
 .PHONY: build install test vet lint verify clean
 
 BINARY := bin/update
+BUILD_NUM := $(shell git rev-list --count HEAD 2>/dev/null)
+GIT_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null)
+GIT_DATE := $(shell git show -s --format=%cs HEAD 2>/dev/null)
+LDFLAGS := -s -w \
+	-X github.com/jaygz316/fedora-update/internal/version.BuildNum=$(BUILD_NUM) \
+	-X github.com/jaygz316/fedora-update/internal/version.Commit=$(GIT_COMMIT) \
+	-X github.com/jaygz316/fedora-update/internal/version.BuildDate=$(GIT_DATE)
 
 build:
 	@mkdir -p bin
-	go build -ldflags="-s -w" -o $(BINARY) ./cmd/update
+	go build -ldflags="$(LDFLAGS)" -o $(BINARY) ./cmd/update
 
 install: build
 	./$(BINARY) install
@@ -23,6 +30,7 @@ verify: build
 	go vet ./...
 	golangci-lint run
 	go test -race ./...
+	@./$(BINARY) --version | grep -qE '^fedora-update v2'
 	@./$(BINARY) --dry-run > /dev/null
 	@./$(BINARY) --only=core --dry-run > /dev/null
 	@./$(BINARY) --skip=dnf,flatpak --dry-run > /dev/null

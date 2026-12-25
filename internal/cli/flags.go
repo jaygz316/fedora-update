@@ -22,6 +22,7 @@ type Options struct {
 	ForceTargets   []string
 	Plain          bool
 	ShowHelp       bool
+	ShowVersion    bool
 	OrigArgs       []string
 }
 
@@ -45,6 +46,9 @@ func Parse(argv []string) Options {
 			args = args[1:]
 		case "sync-agents":
 			opts.Command = "sync-agents"
+			args = args[1:]
+		case "version":
+			opts.ShowVersion = true
 			args = args[1:]
 		}
 	}
@@ -109,6 +113,8 @@ func Parse(argv []string) Options {
 			opts.DryRun = true
 		case arg == "--plain" || arg == "--no-tui":
 			opts.Plain = true
+		case arg == "-v" || arg == "-V" || arg == "--version":
+			opts.ShowVersion = true
 		case arg == "-h" || arg == "--help":
 			opts.ShowHelp = true
 		}

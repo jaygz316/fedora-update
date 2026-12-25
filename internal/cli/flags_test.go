@@ -91,6 +91,21 @@ func TestParse(t *testing.T) {
 			argv: []string{"update", "--help"},
 			want: Options{ShowHelp: true, OrigArgs: []string{"--help"}},
 		},
+		{
+			name: "version flag long",
+			argv: []string{"update", "--version"},
+			want: Options{ShowVersion: true, OrigArgs: []string{"--version"}},
+		},
+		{
+			name: "version flag short",
+			argv: []string{"update", "-v"},
+			want: Options{ShowVersion: true, OrigArgs: []string{"-v"}},
+		},
+		{
+			name: "version subcommand",
+			argv: []string{"update", "version"},
+			want: Options{ShowVersion: true, OrigArgs: []string{"version"}},
+		},
 	}
 
 	for _, tc := range tests {

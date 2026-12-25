@@ -40,6 +40,7 @@ Options:
                      e.g. --skip=dnf,flatpak  or  --skip=dnf --skip=flatpak
   --plain, --no-tui  Disable the live TUI dashboard and stream plain ANSI logs
   --dry-run, -n      Preview without making system changes
+  -v, --version      Show version information
   -h, --help         Show this help
 
 Examples:

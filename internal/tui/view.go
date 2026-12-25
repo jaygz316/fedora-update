@@ -87,6 +87,9 @@ func (m Model) View() string {
 
 func (m Model) renderHeader(innerW int) string {
 	titleLine := styleTitle.Render(m.cfg.Title)
+	if m.cfg.Version != "" {
+		titleLine += " " + styleDim.Render(m.cfg.Version)
+	}
 	for _, badge := range m.cfg.ModeBadges {
 		switch badge {
 		case "DRY-RUN":
@@ -313,7 +316,11 @@ func RenderFinalSummary(m Model, logDisplay string, rebootRequired, firmwareRebo
 	if m.Canceled() {
 		title = "Execution Summary (Canceled)"
 	}
-	lines = append(lines, styleTitle.Render(title))
+	titleLine := styleTitle.Render(title)
+	if m.cfg.Version != "" {
+		titleLine += "  " + styleDim.Render(m.cfg.Version)
+	}
+	lines = append(lines, titleLine)
 	lines = append(lines, styleMuted.Render(strings.Repeat("─", 56)))
 
 	durByKey := make(map[string]time.Duration, len(m.durations))

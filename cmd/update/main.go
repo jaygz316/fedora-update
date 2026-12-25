@@ -29,6 +29,7 @@ import (
 	"github.com/jaygz316/fedora-update/internal/restart"
 	"github.com/jaygz316/fedora-update/internal/tui"
 	"github.com/jaygz316/fedora-update/internal/ui"
+	"github.com/jaygz316/fedora-update/internal/version"
 )
 
 func main() {
@@ -66,6 +67,10 @@ func buildModeBadges(opts cli.Options, selected map[string]bool) []string {
 
 func run(argv []string) int {
 	opts := cli.Parse(argv)
+	if opts.ShowVersion {
+		_, _ = fmt.Fprintln(os.Stdout, version.Long())
+		return 0
+	}
 	if opts.ShowHelp {
 		cli.PrintUsage(os.Stdout, argv[0])
 		return 0
@@ -200,6 +205,7 @@ func run(argv []string) int {
 		fileOnlyLog := ui.NewLogger(io.Discard, logW)
 		fileOnlyLog.Printf("============================================================\n")
 		fileOnlyLog.Printf("          Starting Fedora Fleet Maintenance Suite           \n")
+		fileOnlyLog.Printf("  Version: %s\n", version.Short())
 		fileOnlyLog.Printf("  Log: %s\n", logDisplay)
 		fileOnlyLog.Printf("============================================================\n\n")
 
@@ -208,6 +214,7 @@ func run(argv []string) int {
 
 		tuiModel := tui.NewModel(tui.Config{
 			Title:      "Fedora Fleet Maintenance Suite",
+			Version:    version.Short(),
 			ModeBadges: buildModeBadges(opts, selected),
 			LogDisplay: logDisplay,
 			DryRun:     opts.DryRun,
@@ -284,6 +291,7 @@ func run(argv []string) int {
 
 		logger.Printf("%s%s============================================================%s\n", ui.Bold, ui.Cyan, ui.Reset)
 		logger.Printf("%s%s          Starting Fedora Fleet Maintenance Suite           %s\n", ui.Bold, ui.Cyan, ui.Reset)
+		logger.Printf("%s%s  Version: %s%s\n", ui.Bold, ui.Cyan, version.Short(), ui.Reset)
 		logger.Printf("%s%s  Log: %s%s\n", ui.Bold, ui.Cyan, logDisplay, ui.Reset)
 		logger.Printf("%s%s============================================================%s\n\n", ui.Bold, ui.Cyan, ui.Reset)
 

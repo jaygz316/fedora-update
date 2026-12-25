@@ -15,6 +15,7 @@ import (
 
 	"github.com/jaygz316/fedora-update/internal/cli"
 	"github.com/jaygz316/fedora-update/internal/ui"
+	"github.com/jaygz316/fedora-update/internal/version"
 )
 
 const (
@@ -148,10 +149,15 @@ func RebuildBinary(ctx context.Context, repoDir, exePath string, logW io.Writer)
 	if logW == nil {
 		logW = io.Discard
 	}
+	buildNum, _ := gitOutput(ctx, 10*time.Second, repoDir, "", "rev-list", "--count", "HEAD")
+	commit, _ := gitOutput(ctx, 10*time.Second, repoDir, "", "rev-parse", "--short", "HEAD")
+	date, _ := gitOutput(ctx, 10*time.Second, repoDir, "", "show", "-s", "--format=%cs", "HEAD")
+	ldflags := version.LDFlags(buildNum, commit, date)
+
 	tmpBin := filepath.Join(filepath.Dir(exePath), fmt.Sprintf(".update.new.%d", os.Getpid()))
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	build := exec.CommandContext(cctx, "go", "build", "-ldflags=-s -w", "-o", tmpBin, "./cmd/update")
+	build := exec.CommandContext(cctx, "go", "build", "-ldflags="+ldflags, "-o", tmpBin, "./cmd/update")
 	build.Dir = repoDir
 	build.Stdout = logW
 	build.Stderr = logW
