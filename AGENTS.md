@@ -27,7 +27,7 @@ fedora-update/
     ├── proc/                   # Native /proc Snapshot + *From matchers, ancestor guard, SafeStop, Restart
     ├── netx/                   # Shared pooled HTTP client, FastDownload (LogWriter), cached-gh GitHub API
     ├── appswap/                # SyncTarApp, SwapRPMApp, and declarative SyncGitHubRPM
-    ├── gitsync/                # SafeRepoUpdate, locked FastForwardSync (fetch + merge/rebase, no double fetch), Go SelfUpdatePreflight
+    ├── gitsync/                # SafeRepoUpdate, locked FastForwardSync (fetch + merge/rebase, no double fetch), Go SelfUpdatePreflight (tracked --no-tags fetch + retry, debug/buildinfo VCS staleness rebuild, re-exec)
     ├── androidcanary/          # Pure Go Android Studio Canary HTML + updates.xml resolver (pooled client)
     ├── asar/                   # Pure Go Electron app.asar icon.png extractor
     ├── agentsync/              # Pure Go ~/.agents conflict cleanup (prunes heavy/ignored dirs), skills/rules/MCP sync, idempotent systemd watcher
@@ -114,4 +114,4 @@ fedora-update/
 - **Build & install:** `make install` (builds `bin/update` and runs `./bin/update install`).
 - **Verify:** `make verify`.
 - **Provision a fresh node:** Clone `jaygz316/fedora-update` to `~/projects/update`, run `make install`, then run `update`.
-- **Run order:** `gitsync.SelfUpdatePreflight` (rebuilds & re-execs once with `FEDORA_UPDATE_REEXEC=1` if HEAD moves) -> parallel start of `core-bootstrap` (with `After` dependency gating: `npm-global` after `node-lts`) AND independent wave modules (`dnf | flatpak | snap | firmware | ai | git | self`, RPM mutations serialized by `lock.Manager`) while `core` (non-bootstrap) and `dev` wait for bootstrap -> `cleanup` (all recipes parallel, `RunLast` ordered last in plain-mode output).
+- **Run order:** `gitsync.SelfUpdatePreflight` (fetches tracked branch `--no-tags` with retry, syncs when behind, checks `debug/buildinfo` VCS revision against `HEAD` so even already-pulled repos rebuild stale binaries, atomically swaps and re-execs once with `FEDORA_UPDATE_REEXEC=1`, and forwards any warnings/logs to the log file & `self-update` recipe) -> parallel start of `core-bootstrap` (with `After` dependency gating: `npm-global` after `node-lts`) AND independent wave modules (`dnf | flatpak | snap | firmware | ai | git | self`, RPM mutations serialized by `lock.Manager`) while `core` (non-bootstrap) and `dev` wait for bootstrap -> `cleanup` (all recipes parallel, `RunLast` ordered last in plain-mode output).

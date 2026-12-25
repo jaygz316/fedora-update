@@ -111,7 +111,7 @@ func run(argv []string) int {
 	defer ttyGuard.Restore()
 
 	repoDir := gitsync.ResolveRepoDir()
-	preflightDone := gitsync.SelfUpdatePreflight(ctx, opts, repoDir, bootLog)
+	preflight := gitsync.SelfUpdatePreflight(ctx, opts, repoDir, bootLog)
 
 	allRecipes := recipes.All()
 	var selected map[string]bool
@@ -166,6 +166,9 @@ func run(argv []string) int {
 	}
 
 	logger := ui.NewLogger(os.Stdout, logW)
+	if preflight.LogText != "" {
+		logger.LogOnly("--- Pre-flight self-update output ---\n" + preflight.LogText + "\n")
+	}
 	startTime := time.Now()
 	logDisplay := logPath
 	if logDisplay == "" {
@@ -184,7 +187,9 @@ func run(argv []string) int {
 	defer stopKeepalive()
 
 	locks := lock.NewManager()
-	state := recipe.NewSharedState(preflightDone)
+	state := recipe.NewSharedState(preflight.Done)
+	state.PreflightSummary = preflight.Summary
+	state.PreflightWarnings = preflight.Warnings
 
 	var (
 		durations     []recipe.ModuleDuration

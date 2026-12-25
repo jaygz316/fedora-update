@@ -33,6 +33,7 @@ func EnrichPATH() {
 		filepath.Join(pnpmHome, "bin"),
 		filepath.Join(home, ".lmstudio", "bin"),
 		filepath.Join(home, "google-cloud-sdk", "bin"),
+		"/usr/local/go/bin",
 		filepath.Join(home, "go", "bin"),
 		filepath.Join(home, "Android", "Sdk", "cmdline-tools", "latest", "bin"),
 		filepath.Join(home, "Android", "Sdk", "platform-tools"),
