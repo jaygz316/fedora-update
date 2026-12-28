@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -173,42 +174,139 @@ func isAncestorIn(procRoot string, selfPID, targetPID int) bool {
 	return false
 }
 
-func terminalCloseTargets(procRoot string, selfPID, ppid, sid int) []int {
-	if sid <= 1 || sid == selfPID {
-		return nil
-	}
-	sinfo, ok := proc.ReadProcess(procRoot, sid)
-	if !ok || !isShellComm(sinfo.Comm) || !isAncestorIn(procRoot, selfPID, sid) {
-		return nil
-	}
-	var targets []int
-	if ppid > 1 && ppid != sid && ppid != selfPID {
-		if pinfo, pok := proc.ReadProcess(procRoot, ppid); pok && isShellComm(pinfo.Comm) {
-			targets = append(targets, ppid)
-		}
-	}
-	targets = append(targets, sid)
-	return targets
+type closeSignalTarget struct {
+	pid int
+	sig syscall.Signal
 }
 
-func closeTerminalSession() {
-	sid, err := unix.Getsid(0)
+func readArgv(procRoot string, pid int) []string {
+	raw, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "cmdline"))
 	if err != nil {
-		return
+		return nil
 	}
-	targets := terminalCloseTargets("/proc", os.Getpid(), os.Getppid(), sid)
+	trimmed := strings.TrimRight(string(raw), "\x00")
+	if trimmed == "" {
+		return nil
+	}
+	parts := strings.Split(trimmed, "\x00")
+	argv := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p != "" {
+			argv = append(argv, p)
+		}
+	}
+	return argv
+}
+
+func isTerminalEmulatorComm(comm string) bool {
+	switch strings.ToLower(comm) {
+	case "konsole", "alacritty", "kitty", "foot", "xterm", "uxterm",
+		"xfce4-terminal", "lxterminal", "terminator", "tilix",
+		"wezterm-gui", "ghostty", "urxvt", "urxvtc", "st",
+		"qterminal", "sakura", "mate-terminal":
+		return true
+	default:
+		return false
+	}
+}
+
+func hasHoldFlag(argv []string) bool {
+	if len(argv) < 2 {
+		return false
+	}
+	for _, arg := range argv[1:] {
+		if arg == "-e" || arg == "--" || arg == "-x" {
+			return false
+		}
+		switch arg {
+		case "--noclose", "--hold", "-hold", "--keep-open":
+			return true
+		}
+	}
+	return false
+}
+
+func isSoleDirectChild(procRoot string, parentPID, selfPID int) bool {
+	sawSelf := false
+	for _, info := range proc.ScanProcesses(procRoot) {
+		if info.PPID != parentPID {
+			continue
+		}
+		if info.PID == selfPID {
+			sawSelf = true
+		} else {
+			return false
+		}
+	}
+	return sawSelf
+}
+
+func terminalCloseTargets(procRoot string, selfPID, ppid, sid int) []closeSignalTarget {
+	if sid > 1 && sid != selfPID {
+		sinfo, ok := proc.ReadProcess(procRoot, sid)
+		if !ok || !isShellComm(sinfo.Comm) || !isAncestorIn(procRoot, selfPID, sid) {
+			return nil
+		}
+		var targets []closeSignalTarget
+		if ppid > 1 && ppid != sid && ppid != selfPID {
+			if pinfo, pok := proc.ReadProcess(procRoot, ppid); pok && isShellComm(pinfo.Comm) {
+				targets = append(targets, closeSignalTarget{pid: ppid, sig: syscall.SIGHUP})
+			}
+		}
+		targets = append(targets, closeSignalTarget{pid: sid, sig: syscall.SIGHUP})
+		return targets
+	}
+	if sid == selfPID && ppid > 1 {
+		pinfo, ok := proc.ReadProcess(procRoot, ppid)
+		if !ok || !isTerminalEmulatorComm(pinfo.Comm) {
+			return nil
+		}
+		if !hasHoldFlag(readArgv(procRoot, ppid)) || !isSoleDirectChild(procRoot, ppid, selfPID) {
+			return nil
+		}
+		return []closeSignalTarget{{pid: ppid, sig: syscall.SIGTERM}}
+	}
+	return nil
+}
+
+func closePromptHint(targets []closeSignalTarget) string {
+	for _, t := range targets {
+		if t.sig == syscall.SIGHUP {
+			return " (or Esc/q to stay in shell)"
+		}
+	}
+	for _, t := range targets {
+		if t.sig == syscall.SIGTERM {
+			return " (or Esc/q to keep window open)"
+		}
+	}
+	return ""
+}
+
+func signalCloseTargets(targets []closeSignalTarget) {
 	if len(targets) == 0 {
 		return
 	}
+	ignoreTerm := false
+	for _, t := range targets {
+		if t.sig == syscall.SIGTERM {
+			ignoreTerm = true
+			break
+		}
+	}
 	signal.Ignore(syscall.SIGHUP)
-	for _, pid := range targets {
-		_ = unix.Kill(pid, syscall.SIGHUP)
+	if ignoreTerm {
+		signal.Ignore(syscall.SIGTERM)
+	}
+	for _, t := range targets {
+		_ = unix.Kill(t.pid, t.sig)
 	}
 }
 
 // WaitToCloseWindow prompts the user on interactive terminals (unless CI is set
 // or UPDATE_NO_PAUSE=1): Enter closes the terminal window/tab by signaling the
-// parent interactive shell session with SIGHUP, while Esc/q exits back to the shell.
+// parent interactive shell session with SIGHUP (or a sole-child --noclose/--hold
+// terminal emulator with SIGTERM), while Esc/q leaves it open.
 func WaitToCloseWindow(ctx context.Context, log *ui.Logger, prefix string) {
 	if !isInteractiveTerminal() {
 		return
@@ -218,8 +316,13 @@ func WaitToCloseWindow(ctx context.Context, log *ui.Logger, prefix string) {
 		return
 	}
 
+	var targets []closeSignalTarget
+	if sid, err := unix.Getsid(0); err == nil {
+		targets = terminalCloseTargets("/proc", os.Getpid(), os.Getppid(), sid)
+	}
+
 	oldState, err := term.MakeRaw(int(tty.Fd()))
-	log.Printf("\n  %s%sPress Enter to close this window%s (or Esc/q to stay in shell)... ", prefix, ui.Bold, ui.Reset)
+	log.Printf("\n  %s%sPress Enter to close this window%s%s... ", prefix, ui.Bold, ui.Reset, closePromptHint(targets))
 	choice := waitForCloseChoice(ctx, tty)
 	if err == nil {
 		_ = term.Restore(int(tty.Fd()), oldState)
@@ -227,7 +330,7 @@ func WaitToCloseWindow(ctx context.Context, log *ui.Logger, prefix string) {
 	closeTTY()
 	log.Printf("\n")
 	if choice == closeChoiceClose {
-		closeTerminalSession()
+		signalCloseTargets(targets)
 	}
 }
 
