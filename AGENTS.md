@@ -28,7 +28,7 @@ fedora-update/
     ├── proc/                   # Native /proc Snapshot + *From matchers, ancestor guard, SafeStop, Restart
     ├── netx/                   # Shared pooled HTTP client, FastDownload (LogWriter), cached-gh GitHub API
     ├── appswap/                # SyncTarApp, SwapRPMApp, and declarative SyncGitHubRPM
-    ├── gitsync/                # SafeRepoUpdate, locked FastForwardSync (fetch + merge/rebase, no double fetch), Go SelfUpdatePreflight (tracked --no-tags fetch + retry, debug/buildinfo VCS staleness rebuild, re-exec)
+    ├── gitsync/                # SafeRepoUpdate, locked FastForwardSync (tracked-remote --no-tags fetch + merge/rebase), CloneRepo (custom primary + optional upstream remote), Go SelfUpdatePreflight
     ├── androidcanary/          # Pure Go Android Studio Canary HTML + updates.xml resolver (pooled client)
     ├── asar/                   # Pure Go Electron app.asar icon.png extractor
     ├── agentsync/              # Pure Go ~/.agents conflict cleanup (prunes heavy/ignored dirs), skills/rules/MCP sync, idempotent systemd watcher
@@ -45,7 +45,7 @@ fedora-update/
         ├── firmware/           # 1 LVFS / fwupdmgr check & install recipe
         ├── ai/                 # 4 AI CLI & runtime recipes
         ├── dev/                # 5 developer toolchain & agent-skills recipes
-        ├── git/                # 2 git docs (hermes-agent) & ~/projects sync recipes
+        ├── git/                # 2 git docs (hermes-agent) & ~/projects sync recipes + manifest.go canonical 38-repo list
         ├── self/               # 1 self-update recipe
         └── cleanup/            # 6 cleanup, TRIM, and reboot/plasmashell health recipes
 ```
@@ -96,7 +96,7 @@ fedora-update/
 - **Firmware (`internal/recipes/firmware/`):** `lvfs.go` (check-only unless `--firmware` or `--restart`).
 - **AI Runtimes (`internal/recipes/ai/`):** `claude_code.go`, `lm_studio.go`, `ollama_models.go` (6 parallel pulls), `nvbroadcast.go`.
 - **Dev Toolchains (`internal/recipes/dev/`):** `sdkman.go`, `gcloud_sdk.go`, `vscode_extensions.go`, `agent_skills.go`, `distrobox.go`.
-- **Git Repositories (`internal/recipes/git/`):** `docs.go` (`~/.hermes/hermes-agent`), `projects_sync.go` (max 12 concurrent; runs concurrently with `git-docs`).
+- **Git Repositories (`internal/recipes/git/`):** `docs.go` (`~/.hermes/hermes-agent`), `projects_sync.go` + `manifest.go` (auto-clones missing canonical repos from `manifest.go`, max 6 concurrent; fast-forward syncs existing repos, max 12 concurrent; runs concurrently with `git-docs`).
 - **Self-Update (`internal/recipes/self/`):** `self_update.go`.
 - **System Cleanup (`internal/recipes/cleanup/`):** `docker_prune.go` (parallel image+builder prune), `caches.go` (parallel PackageKit/uv/pip), `journal_vacuum.go`, `ssd_trim.go`, `podman_prune.go`, `reboot_check.go` (concurrent `dnf needs-restarting -r/-s` + `fwupdmgr` check).
 

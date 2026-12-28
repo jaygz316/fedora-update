@@ -26,6 +26,7 @@ var safeRepoFetchTimeout = 120 * time.Second
 type SyncStatus string
 
 const (
+	StatusCloned         SyncStatus = "CLONED"
 	StatusUpdated        SyncStatus = "UPDATED"
 	StatusUpToDate       SyncStatus = "UP_TO_DATE"
 	StatusSkipDirty      SyncStatus = "SKIP_DIRTY"
@@ -77,6 +78,15 @@ func gitRunToLog(ctx context.Context, timeout time.Duration, dir, sshCmd string,
 		return fmt.Errorf("git %s: %w", strings.Join(args, " "), cctx.Err())
 	}
 	return err
+}
+
+func trackedRemoteName(ctx context.Context, repoPath string) string {
+	branch, _ := gitOutput(ctx, 10*time.Second, repoPath, "", "symbolic-ref", "--short", "HEAD")
+	if branch == "" {
+		return ""
+	}
+	remote, _ := gitOutput(ctx, 10*time.Second, repoPath, "", "config", "--get", "branch."+branch+".remote")
+	return remote
 }
 
 func trackedFetchArgs(ctx context.Context, repoPath string) []string {
@@ -166,7 +176,11 @@ func FastForwardSync(ctx context.Context, locks *lock.Manager, logW io.Writer, r
 	if err != nil || upstream == "" {
 		return SyncResult{Status: StatusSkipNoUpstream, Name: name}
 	}
-	if err := gitRunToLog(ctx, 30*time.Second, repoPath, gitFastSSHCommand, logW, "fetch", "--quiet"); err != nil {
+	fetchArgs := []string{"fetch", "--no-tags", "--quiet"}
+	if remote := trackedRemoteName(ctx, repoPath); remote != "" {
+		fetchArgs = append(fetchArgs, remote)
+	}
+	if err := gitRunToLog(ctx, 30*time.Second, repoPath, gitFastSSHCommand, logW, fetchArgs...); err != nil {
 		detail := "fetch failed"
 		if errors.Is(err, context.DeadlineExceeded) {
 			detail = "fetch timed out"
