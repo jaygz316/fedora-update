@@ -110,8 +110,7 @@ func IsExcluded(p Info) bool {
 	}
 	if strings.Contains(p.Cmdline, "telemetry_hook_bundle.js") ||
 		strings.Contains(p.Cmdline, "fedora-update") ||
-		strings.Contains(p.Cmdline, "/projects/update/update") ||
-		strings.Contains(p.Cmdline, "/homelab-ops/update/update") {
+		strings.Contains(p.Cmdline, "/projects/update/update") {
 		return true
 	}
 	return false
