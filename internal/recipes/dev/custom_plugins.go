@@ -33,7 +33,7 @@ func CustomPlugins() recipe.Recipe {
 				return nil
 			}
 
-			if !util.FileExists(filepath.Join(repoDir, ".git")) {
+			if _, err := os.Stat(filepath.Join(repoDir, ".git")); err != nil {
 				if _, hasGit := execx.LookPath("git"); !hasGit {
 					rc.Log.Warn("git not found; skipping custom Antigravity plugins.")
 					return nil
