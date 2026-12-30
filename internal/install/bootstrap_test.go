@@ -38,3 +38,16 @@ func TestEnsureSymlinksAndSyncthingRewrite(t *testing.T) {
 		t.Fatal("expected second RewriteSyncthingAddr to return false")
 	}
 }
+
+func TestPluginsSyncServiceUnit(t *testing.T) {
+	unit := PluginsSyncServiceUnit("/home/jay/.local/bin/update")
+	for _, want := range []string{
+		"After=network-online.target",
+		"ExecStart=/home/jay/.local/bin/update --app custom-plugins --plain",
+		"WantedBy=default.target",
+	} {
+		if !strings.Contains(unit, want) {
+			t.Fatalf("unit missing %q:\n%s", want, unit)
+		}
+	}
+}

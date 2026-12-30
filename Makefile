@@ -39,6 +39,7 @@ verify: build
 	@./$(BINARY) --app inputactions --dry-run > /dev/null
 	@./$(BINARY) --app bambu-studio --dry-run > /dev/null
 	@./$(BINARY) --app hostlink --dry-run > /dev/null
+	@./$(BINARY) --app custom-plugins --dry-run > /dev/null
 	@if ./$(BINARY) --app antigravity-ide --dry-run > /dev/null 2>&1; then echo "Expected antigravity-ide to fail"; exit 1; fi
 	@if ./$(BINARY) --app claude-desktop --dry-run > /dev/null 2>&1; then echo "Expected claude-desktop to fail"; exit 1; fi
 	@echo "1" | UPDATE_NO_FZF=1 ./$(BINARY) --app --dry-run > /dev/null

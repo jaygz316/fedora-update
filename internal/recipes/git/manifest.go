@@ -18,10 +18,11 @@ func (p ProjectSpec) PrimaryRemote() string {
 	return "origin"
 }
 
-// CanonicalProjects returns the 38 non-update repositories mirrored from the main Fedora workstation.
+// CanonicalProjects returns the 39 non-update repositories mirrored from the main Fedora workstation.
 func CanonicalProjects() []ProjectSpec {
 	return []ProjectSpec{
 		{Dir: "agent-config", URL: "git@github.com:jaygz316/agent-config.git", Branch: "main"},
+		{Dir: "agy-plugins", URL: "git@github.com:jaygz316/agy-plugins.git", Branch: "main"},
 		{Dir: "agy-tools", URL: "git@github.com:jaygz316/agy-tools.git", Branch: "main"},
 		{Dir: "android-agy", URL: "git@github.com:jaygz316/android-agy.git", Branch: "main"},
 		{Dir: "angler", URL: "git@github.com:jaygz316/angler.git", Branch: "main"},

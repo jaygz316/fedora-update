@@ -7,8 +7,8 @@ import (
 
 func TestCanonicalProjects(t *testing.T) {
 	projects := CanonicalProjects()
-	if len(projects) != 38 {
-		t.Fatalf("len(CanonicalProjects()) = %d, want 38", len(projects))
+	if len(projects) != 39 {
+		t.Fatalf("len(CanonicalProjects()) = %d, want 39", len(projects))
 	}
 	seen := make(map[string]bool, len(projects))
 	for _, p := range projects {

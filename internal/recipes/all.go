@@ -1,4 +1,4 @@
-// Package recipes registers all 49 fedora-update recipes in canonical order.
+// Package recipes registers all 50 fedora-update recipes in canonical order.
 package recipes
 
 import (
@@ -15,7 +15,7 @@ import (
 	"github.com/jaygz316/fedora-update/internal/recipes/snap"
 )
 
-// All returns the complete ordered catalog of 49 maintenance recipes.
+// All returns the complete ordered catalog of 50 maintenance recipes.
 func All() []recipe.Recipe {
 	return []recipe.Recipe{
 		// Core baseline (23)
@@ -65,11 +65,12 @@ func All() []recipe.Recipe {
 		ai.OllamaModels(),
 		ai.NVBroadcast(),
 
-		// Dev toolchains (5)
+		// Dev toolchains (6)
 		dev.SDKMAN(),
 		dev.GCloudSDK(),
 		dev.VSCodeExtensions(),
 		dev.AgentSkills(),
+		dev.CustomPlugins(),
 		dev.Distrobox(),
 
 		// Git (2)

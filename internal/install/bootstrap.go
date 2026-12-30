@@ -70,6 +70,18 @@ func Run(ctx context.Context, home, exePath string, dryRun bool, log *ui.Logger)
 		}
 	}
 
+	targetExe := filepath.Join(localBin, "update")
+	if _, err := os.Stat(targetExe); err != nil {
+		targetExe = exePath
+	}
+	if err := InstallPluginsSyncService(ctx, home, targetExe, dryRun); err != nil {
+		log.Warn("Could not install agy-plugins-sync.service: " + err.Error())
+	} else if dryRun {
+		log.DryRun("Would install and enable agy-plugins-sync.service user unit.")
+	} else {
+		log.Ok("Custom plugin login auto-update service enabled (agy-plugins-sync.service).")
+	}
+
 	pathContains := false
 	for _, p := range filepath.SplitList(os.Getenv("PATH")) {
 		if p == localBin {
@@ -129,4 +141,52 @@ func RewriteSyncthingAddr(cfgPath string) bool {
 	}
 	updated := strings.ReplaceAll(s, oldAddr, newAddr)
 	return os.WriteFile(cfgPath, []byte(updated), 0o600) == nil
+}
+
+// PluginsSyncServiceUnit returns the systemd user unit content for auto-updating custom Antigravity plugins on login.
+func PluginsSyncServiceUnit(exePath string) string {
+	return fmt.Sprintf(`[Unit]
+Description=Auto-update custom Antigravity plugins from GitHub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%s --app custom-plugins --plain
+
+[Install]
+WantedBy=default.target
+`, exePath)
+}
+
+// InstallPluginsSyncService writes ~/.config/systemd/user/agy-plugins-sync.service and enables it.
+func InstallPluginsSyncService(ctx context.Context, home, exePath string, dryRun bool) error {
+	if dryRun {
+		return nil
+	}
+	if exePath == "" {
+		exePath = filepath.Join(home, ".local", "bin", "update")
+	}
+	systemdDir := filepath.Join(home, ".config", "systemd", "user")
+	if err := os.MkdirAll(systemdDir, 0o755); err != nil {
+		return fmt.Errorf("create %s: %w", systemdDir, err)
+	}
+	unitPath := filepath.Join(systemdDir, "agy-plugins-sync.service")
+	want := PluginsSyncServiceUnit(exePath)
+	changed := true
+	if cur, err := os.ReadFile(unitPath); err == nil && string(cur) == want {
+		changed = false
+	}
+	if changed {
+		if err := os.WriteFile(unitPath, []byte(want), 0o644); err != nil {
+			return fmt.Errorf("write %s: %w", unitPath, err)
+		}
+		_ = exec.CommandContext(ctx, "systemctl", "--user", "daemon-reload").Run()
+	} else if exec.CommandContext(ctx, "systemctl", "--user", "is-enabled", "--quiet", "agy-plugins-sync.service").Run() == nil {
+		return nil
+	}
+	if err := exec.CommandContext(ctx, "systemctl", "--user", "enable", "agy-plugins-sync.service").Run(); err != nil {
+		return fmt.Errorf("enable agy-plugins-sync.service: %w", err)
+	}
+	return nil
 }
