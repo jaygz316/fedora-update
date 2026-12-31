@@ -3,6 +3,7 @@ package gitsync
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -174,5 +175,25 @@ func TestSafeRepoUpdate(t *testing.T) {
 	SafeRepoUpdate(context.Background(), log, work, false)
 	if !strings.Contains(buf.String(), "Fetch timed out for") {
 		t.Fatalf("expected Fetch timed out log, got:\n%s", buf.String())
+	}
+}
+
+func TestGitRunToLogKillsChildProcessGroup(t *testing.T) {
+	tmp := t.TempDir()
+	fakeSSH := filepath.Join(tmp, "fake-ssh.sh")
+	if err := os.WriteFile(fakeSSH, []byte("#!/bin/sh\nsleep 30 &\nwait\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	start := time.Now()
+	err := gitRunToLog(context.Background(), 250*time.Millisecond, tmp, fakeSSH, &buf, "ls-remote", "ssh://127.0.0.1/nonexistent.git")
+	elapsed := time.Since(start)
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded, got %v", err)
+	}
+	if elapsed >= 3*time.Second {
+		t.Fatalf("gitRunToLog took %s, expected < 3s (child process group may not have been killed)", elapsed)
 	}
 }

@@ -38,6 +38,7 @@ func CloneRepo(ctx context.Context, locks *lock.Manager, logW io.Writer, destDir
 	cctx, cancel := context.WithTimeout(ctx, cloneRepoTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, "git", args...)
+	configureCmdGroup(cmd)
 	cmd.Env = gitEnv(gitSSHCommand)
 	if logW == nil {
 		logW = io.Discard

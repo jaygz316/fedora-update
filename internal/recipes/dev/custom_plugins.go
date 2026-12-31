@@ -12,7 +12,7 @@ import (
 	"github.com/jaygz316/fedora-update/internal/recipes/util"
 )
 
-const agyPluginsRepoURL = "git@github.com:jaygz316/agy-plugins.git"
+const agyPluginsRepoURL = "https://github.com/jaygz316/agy-plugins.git"
 
 // CustomPlugins clones/syncs ~/projects/agy-plugins, rebuilds the agy-plugins CLI if HEAD changed,
 // and syncs custom Antigravity plugin files and GitHub Release binaries into ~/.gemini/config/plugins.

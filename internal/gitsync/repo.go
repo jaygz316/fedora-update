@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jaygz316/fedora-update/internal/lock"
@@ -48,11 +49,23 @@ func gitEnv(sshCmd string) []string {
 	return append(env, "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND="+sshCmd)
 }
 
+func configureCmdGroup(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	cmd.WaitDelay = 3 * time.Second
+}
+
 func gitOutput(ctx context.Context, timeout time.Duration, dir, sshCmd string, args ...string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	full := append([]string{"-C", dir}, args...)
 	cmd := exec.CommandContext(cctx, "git", full...)
+	configureCmdGroup(cmd)
 	if sshCmd != "" {
 		cmd.Env = gitEnv(sshCmd)
 	} else {
@@ -67,6 +80,7 @@ func gitRunToLog(ctx context.Context, timeout time.Duration, dir, sshCmd string,
 	defer cancel()
 	full := append([]string{"-C", dir}, args...)
 	cmd := exec.CommandContext(cctx, "git", full...)
+	configureCmdGroup(cmd)
 	cmd.Env = gitEnv(sshCmd)
 	if logW == nil {
 		logW = io.Discard

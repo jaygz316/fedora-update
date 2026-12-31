@@ -17,8 +17,20 @@ import (
 
 type crateResp struct {
 	Crate struct {
-		MaxVersion string `json:"max_version"`
+		MaxStableVersion string `json:"max_stable_version"`
+		MaxVersion       string `json:"max_version"`
 	} `json:"crate"`
+}
+
+func resolveCrateLatest(body []byte) string {
+	var cr crateResp
+	if err := json.Unmarshal(body, &cr); err != nil {
+		return ""
+	}
+	if cr.Crate.MaxStableVersion != "" {
+		return cr.Crate.MaxStableVersion
+	}
+	return cr.Crate.MaxVersion
 }
 
 // RustToolchain installs/updates rustup toolchains and cargo-tauri when present.
@@ -68,10 +80,7 @@ func RustToolchain() recipe.Recipe {
 					current := util.SemverRe.FindString(string(verOut))
 					latest := ""
 					if body, err := netx.HTTPGetBytes(ctx, "https://crates.io/api/v1/crates/tauri-cli", 5*time.Second, map[string]string{"User-Agent": "fedora-update"}); err == nil {
-						var cr crateResp
-						if json.Unmarshal(body, &cr) == nil {
-							latest = cr.Crate.MaxVersion
-						}
+						latest = resolveCrateLatest(body)
 					}
 					if current != "" && latest != "" && current == latest {
 						rc.Log.Ok("tauri-cli already up to date (" + current + ").")
