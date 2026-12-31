@@ -28,7 +28,7 @@ func AgentSkills() recipe.Recipe {
 			rc.Log.Step("Dev: Agent Skills & Configurations")
 			rc.Log.Action("Updating Agent Skills & Configurations...")
 			if rc.Opts.DryRun {
-				rc.Log.Info("[DRY-RUN] Would run: npx -y skills update --yes --global && android skills update --all --agent=common && update sync-agents --install-watcher")
+				rc.Log.Info("[DRY-RUN] Would run: npx -y skills update --yes --global && android skills update --all --agent=common && agy-sync pull && agy-sync secrets pull && update sync-agents --install-watcher")
 				rc.Log.Ok("Agent skills updated.")
 				return nil
 			}
@@ -63,6 +63,8 @@ func AgentSkills() recipe.Recipe {
 				rc.Log.Warn("Agent skills update had issues, continuing...")
 			}
 
+			pullAgySync(ctx, rc)
+
 			exePath := filepath.Join(rc.HomeDir, ".local", "bin", "update")
 			if _, err := os.Stat(exePath); err != nil {
 				if cur, eerr := os.Executable(); eerr == nil {
@@ -76,4 +78,44 @@ func AgentSkills() recipe.Recipe {
 			return nil
 		},
 	}
+}
+
+func pullAgySync(ctx context.Context, rc *recipe.Context) {
+	agySyncBin, ok := execx.LookPath("agy-sync")
+	if !ok {
+		return
+	}
+	agentConfigDir := filepath.Join(rc.HomeDir, "projects", "agent-config")
+	if fi, err := os.Stat(agentConfigDir); err != nil || !fi.IsDir() {
+		return
+	}
+	pctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	if err := rc.Exec.RunSilentLog(pctx, agySyncBin, "pull"); err != nil {
+		rc.Log.Warn("agy-sync pull skipped or had issues, continuing...")
+	}
+	if hasAgySecretsKey(rc.HomeDir) {
+		sctx, scancel := context.WithTimeout(ctx, 60*time.Second)
+		defer scancel()
+		if err := rc.Exec.RunSilentLog(sctx, agySyncBin, "secrets", "pull"); err != nil {
+			rc.Log.Warn("agy-sync secrets pull skipped or had issues, continuing...")
+		}
+	}
+}
+
+func hasAgySecretsKey(homeDir string) bool {
+	if env := os.Getenv("AGY_SECRETS_KEY_FILE"); env != "" {
+		if _, err := os.Stat(env); err == nil {
+			return true
+		}
+	}
+	for _, rel := range []string{
+		filepath.Join(".config", "agent-config", "secrets.key"),
+		filepath.Join(".config", "glitchtip-triage", "backup.key"),
+	} {
+		if _, err := os.Stat(filepath.Join(homeDir, rel)); err == nil {
+			return true
+		}
+	}
+	return false
 }

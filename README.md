@@ -24,7 +24,7 @@ update
 ```bash
 update              # Full run: core bootstrap -> parallel module wave -> cleanup
 update-all          # Same + SSD TRIM (fstrim -av)
-update install      # Bootstrap ~/.local/bin symlinks, Syncthing, and agent watcher
+update install      # Bootstrap ~/.local/bin symlinks and agent watcher
 update sync-agents  # Sync ~/.agents skills, rules, subagents, and MCP configs
 ```
 
@@ -47,7 +47,7 @@ update --trim                      # Include SSD TRIM step
 
 | Key | What it does | Package |
 | :--- | :--- | :--- |
-| `core` | Baseline tools (C/C++, Python/uv, Node/npm, Rust, Bun, Go, Docker, Android SDK/Studio, Antigravity Desktop, Agy, Herdr, Syncthing, AppManager, RustDesk, OpenLogi, Bambu Studio, Hostlink) | `internal/recipes/core/` |
+| `core` | Baseline tools (C/C++, Python/uv, Node/npm, Rust, Bun, Go, Docker, Android SDK/Studio, Antigravity Desktop, Agy, Herdr, AppManager, RustDesk, OpenLogi, Bambu Studio, Hostlink) | `internal/recipes/core/` |
 | `dnf` | DNF system upgrade, autoremove, cache clean, InputActions KWin ABI rebuild | `internal/recipes/dnf/` |
 | `flatpak` | Flatpak runtime pruning & split-runtime migration, rollback-safe updates | `internal/recipes/flatpak/` |
 | `snap` | Snap package refresh | `internal/recipes/snap/` |

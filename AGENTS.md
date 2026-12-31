@@ -3,7 +3,7 @@
 - Repository: [fedora-update](file:///home/jay/projects/update) (`github.com/jaygz316/fedora-update`)
 - Language: Go (Go 1.26, `golang.org/x/sys`, `golang.org/x/term`, `github.com/charmbracelet/bubbletea`, `github.com/charmbracelet/lipgloss`)
 - Target OS: Fedora Linux (workstation, development, VM, personal)
-- Sync layer: GitHub-first self-update on start with atomic Go rebuild + `syscall.Exec` re-exec (`~/projects/*` synced via Git; Syncthing kept for `~/.gemini`, `~/.agents`, `~/.claude`, `~/Documents`, `~/keystores` — not `~/projects`)
+- Sync layer: Pure GitHub workflow with self-update on start, atomic Go rebuild + `syscall.Exec` re-exec (`~/projects/*` synced via Git; `~/.gemini`, `~/.agents`, and encrypted secrets synced via `agy-sync`)
 - Entry point: [`cmd/update/main.go`](file:///home/jay/projects/update/cmd/update/main.go) (built to `bin/update`, symlinked as `~/.local/bin/update` and `~/.local/bin/update-all`)
 - Verification gate: `make verify` (`gofmt`, `go vet ./...`, `golangci-lint run`, `go test -race ./...`, `make build`, CLI dry-run smoke checks & exact `1..N` step numbering) and [`.github/workflows/ci.yml`](file:///home/jay/projects/update/.github/workflows/ci.yml)
 
@@ -33,12 +33,12 @@ fedora-update/
     ├── asar/                   # Pure Go Electron app.asar icon.png extractor
     ├── agentsync/              # Pure Go ~/.agents conflict cleanup (prunes heavy/ignored dirs), skills/rules/MCP sync, idempotent systemd watcher
     ├── restart/                # fwupdmgr JSON pending-reboot check, interactive [y/N] reboot prompt, --restart countdown, press-Enter close prompt
-    ├── install/                # Idempotent bootstrap (~/.local/bin symlinks, Syncthing 0.0.0.0:8384, watcher, agy-plugins-sync.service)
+    ├── install/                # Idempotent bootstrap (~/.local/bin symlinks, watcher, agy-plugins-sync.service)
     ├── recipe/                 # ModuleOrder, Recipe (After gating, Snapshot check), Selector, Observer, overlapping OrderedStream Runner
-    └── recipes/                # All 50 isolated recipes + all.go canonical registry + util/ shared helpers
+    └── recipes/                # All 49 isolated recipes + all.go canonical registry + util/ shared helpers
         ├── all.go
         ├── util/               # SemverRe, FileExists, IsExec, ReadTrimmed, ShortSHA, ContainsAny
-        ├── core/               # 23 baseline fleet recipes
+        ├── core/               # 22 baseline fleet recipes
         ├── dnf/                # 4 DNF & KWin InputActions ABI rebuild recipes + progress.go DNF5/DNF4 progress parser
         ├── flatpak/            # 2 Flatpak prune & rollback-safe update recipes
         ├── snap/               # 1 Snap refresh recipe
@@ -60,7 +60,7 @@ fedora-update/
 
 ## Fleet tiering
 
-### Core fleet baseline (`internal/recipes/core/`, 23 recipes)
+### Core fleet baseline (`internal/recipes/core/`, 22 recipes)
 
 | Component | File | Install / update method |
 |---|---|---|
@@ -81,7 +81,6 @@ fedora-update/
 | Antigravity Desktop | `antigravity_desktop.go` | Cloud Run manifest + `internal/asar` + `appswap.SyncTarApp` |
 | Agy CLI | `agy_cli.go` | `npm install -g @google/agy` then `agy update` |
 | Herdr CLI | `herdr_cli.go` | Herdr installer then `herdr update --handoff` (when forced while active) |
-| Syncthing | `syncthing.go` | DNF + `0.0.0.0:8384` + idempotent `firewalld` queries (runtime + permanent, no `--reload`) + systemd user service |
 | AppImage Manager | `app_manager.go` | `app-manager --update-all` with 1x transient DNS/network retry and warning-only status on failure |
 | RustDesk | `rustdesk.go` | GitHub Releases RPM (`rustdesk/rustdesk`) via `appswap.SwapRPMApp` |
 | OpenLogi | `openlogi.go` | GitHub Releases RPM (`AprilNEA/OpenLogi`) via `appswap.SwapRPMApp` + `openlogi-agent.service` |
@@ -106,8 +105,8 @@ fedora-update/
 2. **Targeted updates.** `update --app` opens an interactive menu (`fzf` or numbered prompt); `update --app <name>` force-updates matching recipe(s); `update --force=<name>` runs the full suite while only force-restarting `<name>`.
 3. **Live TUI & output mode.** Interactive TTY runs launch the Bubble Tea dashboard (`internal/tui/`, alt-screen, live progress bars, expandable modules, Live Activity panel toggled with `l`, quiet-step elapsed timers after 5s, warnings drawer, final summary card). Pass `--plain` / `--no-tui` (or set `UPDATE_PLAIN=1` / `CI=1`, or pipe stdout) for plain ANSI streaming.
 4. **Reboot & exit handling.** `--restart` / `-r` implies `--force` and `--firmware`, reuses `State.RebootCheckRC` and `State.FirmwareReboot` (or runs `dnf needs-restarting -q -r` plus `restart.FirmwareRebootPending`), and reboots after a cancellable raw-TTY countdown (`UPDATE_RESTART_DELAY`, default 30s). Without `--restart`, interactive runs prompt `Reboot now? [y/N]:` whenever a kernel/core-lib or firmware reboot is required; non-interactive runs only print the notice. When no reboot is required on a non-dry-run interactive terminal (unless `CI` is set or `UPDATE_NO_PAUSE=1`), `restart.WaitToCloseWindow` prompts to press Enter to close — signaling a parent interactive shell session with `SIGHUP` (`(or Esc/q to stay in shell)...`), signaling a sole-child `--noclose`/`--hold` terminal emulator with `SIGTERM` (`(or Esc/q to keep window open)...`), or simply exiting for non-held direct `-e` terminals (`Press Enter to close this window...`).
-5. **Syncthing non-interference.** Never modify Syncthing `.stignore` or pull dirty git trees.
-6. **CLI subcommands & version.** `update --version` / `-v` prints `fedora-update v2.<commit-count> (<short-sha>, <date>)` (also shown in the TUI header, TUI summary card, plain banner, and log header; injected automatically by both `Makefile` and `gitsync.RebuildBinary`); `update install` bootstraps symlinks, Syncthing, and the systemd watcher; `update sync-agents [--install-watcher]` runs in-process agent config syncing.
+5. **Dirty tree protection.** Never pull dirty git trees; `agent-skills` runs `agy-sync pull` (and `agy-sync secrets pull` when a keyfile is present) to keep `~/.gemini`, `~/.agents`, and encrypted secrets synced via GitHub.
+6. **CLI subcommands & version.** `update --version` / `-v` prints `fedora-update v2.<commit-count> (<short-sha>, <date>)` (also shown in the TUI header, TUI summary card, plain banner, and log header; injected automatically by both `Makefile` and `gitsync.RebuildBinary`); `update install` bootstraps symlinks and the systemd watcher; `update sync-agents [--install-watcher]` runs in-process agent config syncing.
 7. **Mandatory verification.** Run `make verify` after every code change.
 
 ## Standard operating procedures

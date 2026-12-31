@@ -1,4 +1,4 @@
-// Package recipes registers all 50 fedora-update recipes in canonical order.
+// Package recipes registers all 49 fedora-update recipes in canonical order.
 package recipes
 
 import (
@@ -15,10 +15,10 @@ import (
 	"github.com/jaygz316/fedora-update/internal/recipes/snap"
 )
 
-// All returns the complete ordered catalog of 50 maintenance recipes.
+// All returns the complete ordered catalog of 49 maintenance recipes.
 func All() []recipe.Recipe {
 	return []recipe.Recipe{
-		// Core baseline (23)
+		// Core baseline (22)
 		core.CBuildTools(),
 		core.PythonPip(),
 		core.AstralUV(),
@@ -36,7 +36,6 @@ func All() []recipe.Recipe {
 		core.AntigravityDesktop(),
 		core.AgyCLI(),
 		core.HerdrCLI(),
-		core.Syncthing(),
 		core.AppManager(),
 		core.RustDesk(),
 		core.OpenLogi(),

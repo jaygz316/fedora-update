@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestEnsureSymlinksAndSyncthingRewrite(t *testing.T) {
+func TestEnsureSymlinks(t *testing.T) {
 	home := t.TempDir()
 	bin := filepath.Join(home, ".local", "bin")
 	_ = os.MkdirAll(bin, 0o755)
@@ -23,19 +23,6 @@ func TestEnsureSymlinksAndSyncthingRewrite(t *testing.T) {
 		if err != nil || got != exe {
 			t.Fatalf("%s symlink = %q (err=%v), want %q", name, got, err, exe)
 		}
-	}
-
-	cfg := filepath.Join(home, "config.xml")
-	_ = os.WriteFile(cfg, []byte(`<gui><address>127.0.0.1:8384</address></gui>`), 0o600)
-	if !RewriteSyncthingAddr(cfg) {
-		t.Fatal("expected RewriteSyncthingAddr to return true")
-	}
-	out, _ := os.ReadFile(cfg)
-	if !strings.Contains(string(out), "<address>0.0.0.0:8384</address>") {
-		t.Fatalf("unexpected config.xml: %s", string(out))
-	}
-	if RewriteSyncthingAddr(cfg) {
-		t.Fatal("expected second RewriteSyncthingAddr to return false")
 	}
 }
 

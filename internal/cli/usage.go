@@ -18,7 +18,7 @@ Fedora Fleet Maintenance & Toolchain Sync Suite.
 
 Commands:
   (default)          Run routine maintenance (skips active GUI/session apps)
-  install            Create ~/.local/bin symlinks, bootstrap Syncthing & agent watcher
+  install            Create ~/.local/bin symlinks & bootstrap agent watcher
   sync-agents        Synchronize ~/.agents skills, rules, subagents, and MCP configs
                      (pass --install-watcher to enable the systemd path watcher)
 
